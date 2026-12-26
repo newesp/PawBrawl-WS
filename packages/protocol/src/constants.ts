@@ -6,6 +6,19 @@ export const MAX_PAYLOAD_BYTES = 4096;
 export const COORD_SCALE = 10;
 export const ANGLE_SCALE = 1000;
 export const AMMO_SCALE = 10;
+export const AIM_RANGE_SCALE = 255;
+export const RELOAD_PROGRESS_SCALE = 255;
+
+export const AmmoReloadMode = {
+  PER_SLOT: 0,
+  MAGAZINE: 1,
+} as const;
+
+export type AmmoReloadModeValue = (typeof AmmoReloadMode)[keyof typeof AmmoReloadMode];
+
+export function isAmmoReloadMode(value: unknown): value is AmmoReloadModeValue {
+  return value === AmmoReloadMode.PER_SLOT || value === AmmoReloadMode.MAGAZINE;
+}
 
 export const MessageType = {
   // Client -> Server
@@ -16,6 +29,7 @@ export const MessageType = {
   PING: 0x05,
   LEAVE_ROOM: 0x06,
   SPECTATE_TARGET: 0x07,
+  SET_ROOM_SETTINGS: 0x08,
 
   // Server -> Client
   WELCOME: 0x81,
@@ -37,6 +51,7 @@ const MESSAGE_TYPE_NAMES: Readonly<Record<number, string>> = {
   [MessageType.PING]: 'PING',
   [MessageType.LEAVE_ROOM]: 'LEAVE_ROOM',
   [MessageType.SPECTATE_TARGET]: 'SPECTATE_TARGET',
+  [MessageType.SET_ROOM_SETTINGS]: 'SET_ROOM_SETTINGS',
   [MessageType.WELCOME]: 'WELCOME',
   [MessageType.ROOM_STATE]: 'ROOM_STATE',
   [MessageType.SNAPSHOT]: 'SNAPSHOT',
@@ -79,6 +94,7 @@ export const MatchEventType = {
   CUBE_PICKED: 4,
   SUPER_USED: 5,
   WALL_DESTROYED: 6,
+  AMMO_RELOADED: 7,
 } as const;
 
 export type MatchEventTypeValue = (typeof MatchEventType)[keyof typeof MatchEventType];
@@ -88,6 +104,7 @@ export const InputFlags = {
   FIRE: 1 << 0,
   SUPER: 1 << 1,
   AUTO_AIM: 1 << 2,
+  RELOAD: 1 << 3,
 } as const;
 
 export const BrawlerStateFlags = {

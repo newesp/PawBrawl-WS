@@ -1,4 +1,5 @@
 import type {
+  AmmoReloadModeValue,
   ErrorCodeValue,
   MatchEventTypeValue,
   MessageType,
@@ -23,6 +24,7 @@ export interface SnapshotBrawler {
   readonly hp: number;
   readonly maxHp: number;
   readonly ammo: number; // 0..3.0
+  readonly reloadProgress: number; // 0..1, 0 when not reloading
   readonly superCharge: number; // 0..100
   readonly powerCubes: number;
   readonly flags: number;
@@ -90,6 +92,7 @@ export interface PlayerInputMessage {
   readonly moveX: number; // -1..1
   readonly moveY: number; // -1..1
   readonly aimAngle: number; // radians
+  readonly aimRangeRatio: number; // 0..1
   readonly flags: number;
 }
 
@@ -107,6 +110,11 @@ export interface SpectateTargetMessage {
   readonly targetSlot: number;
 }
 
+export interface SetRoomSettingsMessage {
+  readonly type: typeof MessageType.SET_ROOM_SETTINGS;
+  readonly ammoReloadMode: AmmoReloadModeValue;
+}
+
 export type ClientMessage =
   | JoinRoomMessage
   | SelectBrawlerMessage
@@ -114,7 +122,8 @@ export type ClientMessage =
   | PlayerInputMessage
   | PingMessage
   | LeaveRoomMessage
-  | SpectateTargetMessage;
+  | SpectateTargetMessage
+  | SetRoomSettingsMessage;
 
 // Server -> Client messages
 
@@ -124,6 +133,7 @@ export interface WelcomeMessage {
   readonly slot: number;
   readonly hostSlot: number;
   readonly isPrivate: boolean;
+  readonly ammoReloadMode: AmmoReloadModeValue;
   readonly playerToken: string;
   readonly serverTick: number;
 }
@@ -134,6 +144,7 @@ export interface RoomStateMessage {
   readonly phase: RoomPhaseValue;
   readonly hostSlot: number;
   readonly isPrivate: boolean;
+  readonly ammoReloadMode: AmmoReloadModeValue;
   readonly countdownSec: number;
   readonly members: readonly RoomMemberInfo[];
 }
@@ -235,8 +246,13 @@ export interface MatchmakeResponse {
   readonly wsPath: string;
 }
 
+export interface CreateRoomRequest {
+  readonly ammoReloadMode?: AmmoReloadModeValue;
+}
+
 export interface CreateRoomResponse {
   readonly roomCode: string;
   readonly isPrivate: true;
   readonly wsPath: string;
+  readonly ammoReloadMode: AmmoReloadModeValue;
 }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AIM_RANGE_SCALE,
+  AmmoReloadMode,
   BrawlerStateFlags,
   BinaryWriter,
   ErrorCode,
@@ -11,7 +13,9 @@ import {
   PROTOCOL_VERSION,
   ProtocolDecodeError,
   ProjectileFlags,
+  RELOAD_PROGRESS_SCALE,
   RoomPhase,
+  computeChecksum,
   decodePacket,
   encodePacket,
   inspectPacket,
@@ -51,7 +55,8 @@ describe('@pawbrawl/protocol binary codec', () => {
         moveX: -0.75,
         moveY: 1,
         aimAngle: 1.234,
-        flags: InputFlags.FIRE | InputFlags.SUPER,
+        aimRangeRatio: 153 / AIM_RANGE_SCALE,
+        flags: InputFlags.FIRE | InputFlags.SUPER | InputFlags.RELOAD,
       },
     },
     {
@@ -63,6 +68,13 @@ describe('@pawbrawl/protocol binary codec', () => {
       msg: { type: MessageType.SPECTATE_TARGET, targetSlot: 2 },
     },
     {
+      name: 'SET_ROOM_SETTINGS',
+      msg: {
+        type: MessageType.SET_ROOM_SETTINGS,
+        ammoReloadMode: AmmoReloadMode.MAGAZINE,
+      },
+    },
+    {
       name: 'WELCOME',
       msg: {
         type: MessageType.WELCOME,
@@ -70,6 +82,7 @@ describe('@pawbrawl/protocol binary codec', () => {
         slot: 1,
         hostSlot: 0,
         isPrivate: true,
+        ammoReloadMode: AmmoReloadMode.MAGAZINE,
         playerToken: 'secret-token-xyz',
         serverTick: 100,
       },
@@ -82,6 +95,7 @@ describe('@pawbrawl/protocol binary codec', () => {
         phase: RoomPhase.COUNTDOWN,
         hostSlot: 0,
         isPrivate: false,
+        ammoReloadMode: AmmoReloadMode.PER_SLOT,
         countdownSec: 4,
         members: [
           { slot: 0, brawlerId: 0, isBot: false, isHost: true, connected: true, nickname: 'Alice' },
@@ -172,6 +186,7 @@ describe('@pawbrawl/protocol binary codec', () => {
         hp: 3600 + i * 200,
         maxHp: 5200,
         ammo: 2.5,
+        reloadProgress: (i * 40) / RELOAD_PROGRESS_SCALE,
         superCharge: 65,
         powerCubes: i,
         flags: BrawlerStateFlags.ALIVE | (i % 2 === 0 ? BrawlerStateFlags.IN_BUSH : 0),
@@ -207,6 +222,104 @@ describe('@pawbrawl/protocol binary codec', () => {
 
     const decoded = decodePacket(encoded);
     expect(decoded.message).toEqual(snapshot);
+  });
+
+  it('quantizes and clamps aimRangeRatio and reloadProgress cleanly', () => {
+    const inputPacket = encodePacket(
+      {
+        type: MessageType.PLAYER_INPUT,
+        inputSeq: 7,
+        moveX: 0,
+        moveY: 0,
+        aimAngle: 0,
+        aimRangeRatio: 1.5,
+        flags: InputFlags.NONE,
+      },
+      1,
+    );
+    const decodedInput = decodePacket(inputPacket).message;
+    expect(decodedInput.type).toBe(MessageType.PLAYER_INPUT);
+    if (decodedInput.type === MessageType.PLAYER_INPUT) {
+      expect(decodedInput.aimRangeRatio).toBe(1);
+    }
+
+    const lowInputPacket = encodePacket(
+      {
+        type: MessageType.PLAYER_INPUT,
+        inputSeq: 8,
+        moveX: 0,
+        moveY: 0,
+        aimAngle: 0,
+        aimRangeRatio: -0.4,
+        flags: InputFlags.NONE,
+      },
+      2,
+    );
+    const decodedLow = decodePacket(lowInputPacket).message;
+    if (decodedLow.type === MessageType.PLAYER_INPUT) {
+      expect(decodedLow.aimRangeRatio).toBe(0);
+    }
+  });
+
+  it('rejects invalid ammoReloadMode bytes in SET_ROOM_SETTINGS, WELCOME, and ROOM_STATE', () => {
+    const tamperAndResign = (
+      bytes: Uint8Array,
+      payloadOffset: number,
+      badByte: number,
+    ): Uint8Array => {
+      const copy = bytes.slice();
+      copy[HEADER_BYTE_LENGTH + payloadOffset] = badByte;
+      copy[8] = computeChecksum(copy);
+      return copy;
+    };
+
+    const expectInvalidPayload = (bytes: Uint8Array): void => {
+      try {
+        decodePacket(bytes);
+        expect.unreachable('Expected INVALID_PAYLOAD');
+      } catch (err) {
+        expect(err).toBeInstanceOf(ProtocolDecodeError);
+        expect((err as ProtocolDecodeError).reason).toBe('INVALID_PAYLOAD');
+      }
+    };
+
+    const setSettingsBytes = encodePacket(
+      { type: MessageType.SET_ROOM_SETTINGS, ammoReloadMode: AmmoReloadMode.PER_SLOT },
+      1,
+    );
+    expectInvalidPayload(tamperAndResign(setSettingsBytes, 0, 99));
+
+    const welcomeBytes = encodePacket(
+      {
+        type: MessageType.WELCOME,
+        roomCode: 'AB12',
+        slot: 0,
+        hostSlot: 0,
+        isPrivate: true,
+        ammoReloadMode: AmmoReloadMode.PER_SLOT,
+        playerToken: 'tok',
+        serverTick: 1,
+      },
+      2,
+    );
+    // roomCode is 1 len byte + 4 ascii bytes = 5; slot(1) + hostSlot(1) + isPrivate(1) => offset 8
+    expectInvalidPayload(tamperAndResign(welcomeBytes, 8, 2));
+
+    const roomStateBytes = encodePacket(
+      {
+        type: MessageType.ROOM_STATE,
+        roomCode: 'AB12',
+        phase: RoomPhase.WAITING,
+        hostSlot: 0,
+        isPrivate: true,
+        ammoReloadMode: AmmoReloadMode.PER_SLOT,
+        countdownSec: 0,
+        members: [],
+      },
+      3,
+    );
+    // roomCode(5) + phase(1) + hostSlot(1) + isPrivate(1) => offset 8
+    expectInvalidPayload(tamperAndResign(roomStateBytes, 8, 7));
   });
 
   it('rejects malformed packets defensively', () => {

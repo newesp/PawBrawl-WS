@@ -1,4 +1,5 @@
 import {
+  AIM_RANGE_SCALE,
   AMMO_SCALE,
   ANGLE_SCALE,
   COORD_SCALE,
@@ -9,8 +10,10 @@ import {
   MessageType,
   PROTOCOL_MAGIC,
   PROTOCOL_VERSION,
+  RELOAD_PROGRESS_SCALE,
   type RoomPhaseValue,
   getMessageTypeName,
+  isAmmoReloadMode,
 } from './constants.js';
 import { BinaryReader, BinaryWriter, ProtocolDecodeError } from './reader-writer.js';
 import type {
@@ -104,24 +107,33 @@ export function encodePacket(
     case MessageType.START_MATCH:
     case MessageType.LEAVE_ROOM:
       break;
-    case MessageType.PLAYER_INPUT:
+    case MessageType.PLAYER_INPUT: {
+      const clampedAimRange = Number.isFinite(message.aimRangeRatio)
+        ? Math.max(0, Math.min(1, message.aimRangeRatio))
+        : 1;
       writer.writeUint32(message.inputSeq);
       writer.writeInt8(Math.round(Math.max(-1, Math.min(1, message.moveX)) * 100));
       writer.writeInt8(Math.round(Math.max(-1, Math.min(1, message.moveY)) * 100));
       writer.writeInt16(quantizeAngle(message.aimAngle));
+      writer.writeUint8(Math.round(clampedAimRange * AIM_RANGE_SCALE));
       writer.writeUint8(message.flags);
       break;
+    }
     case MessageType.PING:
       writer.writeUint32(message.clientTimeMs >>> 0);
       break;
     case MessageType.SPECTATE_TARGET:
       writer.writeUint8(message.targetSlot);
       break;
+    case MessageType.SET_ROOM_SETTINGS:
+      writer.writeUint8(message.ammoReloadMode);
+      break;
     case MessageType.WELCOME:
       writer.writeString(message.roomCode, 12);
       writer.writeUint8(message.slot);
       writer.writeUint8(message.hostSlot);
       writer.writeUint8(message.isPrivate ? 1 : 0);
+      writer.writeUint8(message.ammoReloadMode);
       writer.writeString(message.playerToken, 64);
       writer.writeUint32(message.serverTick);
       break;
@@ -130,6 +142,7 @@ export function encodePacket(
       writer.writeUint8(message.phase);
       writer.writeUint8(message.hostSlot);
       writer.writeUint8(message.isPrivate ? 1 : 0);
+      writer.writeUint8(message.ammoReloadMode);
       writer.writeUint8(message.countdownSec);
       writer.writeUint8(message.members.length);
       for (let i = 0; i < message.members.length; i++) {
@@ -161,6 +174,10 @@ export function encodePacket(
         writer.writeUint16(b.hp);
         writer.writeUint16(b.maxHp);
         writer.writeUint8(Math.max(0, Math.min(30, Math.round(b.ammo * AMMO_SCALE))));
+        const clampedReload = Number.isFinite(b.reloadProgress)
+          ? Math.max(0, Math.min(1, b.reloadProgress))
+          : 0;
+        writer.writeUint8(Math.round(clampedReload * RELOAD_PROGRESS_SCALE));
         writer.writeUint8(Math.max(0, Math.min(100, Math.round(b.superCharge))));
         writer.writeUint8(b.powerCubes);
         writer.writeUint8(b.flags);
@@ -337,6 +354,7 @@ export function decodePacket(input: ArrayBuffer | Uint8Array): DecodedPacket {
         moveX: reader.readInt8() / 100,
         moveY: reader.readInt8() / 100,
         aimAngle: dequantizeAngle(reader.readInt16()),
+        aimRangeRatio: reader.readUint8() / AIM_RANGE_SCALE,
         flags: reader.readUint8(),
       };
       break;
@@ -352,22 +370,58 @@ export function decodePacket(input: ArrayBuffer | Uint8Array): DecodedPacket {
         targetSlot: reader.readUint8(),
       };
       break;
-    case MessageType.WELCOME:
+    case MessageType.SET_ROOM_SETTINGS: {
+      const ammoReloadMode = reader.readUint8();
+      if (!isAmmoReloadMode(ammoReloadMode)) {
+        throw new ProtocolDecodeError(
+          'INVALID_PAYLOAD',
+          `Invalid ammoReloadMode in SET_ROOM_SETTINGS: ${ammoReloadMode}.`,
+        );
+      }
       message = {
-        type: MessageType.WELCOME,
-        roomCode: reader.readString(),
-        slot: reader.readUint8(),
-        hostSlot: reader.readUint8(),
-        isPrivate: reader.readUint8() === 1,
-        playerToken: reader.readString(),
-        serverTick: reader.readUint32(),
+        type: MessageType.SET_ROOM_SETTINGS,
+        ammoReloadMode,
       };
       break;
+    }
+    case MessageType.WELCOME: {
+      const roomCode = reader.readString();
+      const slot = reader.readUint8();
+      const hostSlot = reader.readUint8();
+      const isPrivate = reader.readUint8() === 1;
+      const ammoReloadMode = reader.readUint8();
+      if (!isAmmoReloadMode(ammoReloadMode)) {
+        throw new ProtocolDecodeError(
+          'INVALID_PAYLOAD',
+          `Invalid ammoReloadMode in WELCOME: ${ammoReloadMode}.`,
+        );
+      }
+      const playerToken = reader.readString();
+      const serverTick = reader.readUint32();
+      message = {
+        type: MessageType.WELCOME,
+        roomCode,
+        slot,
+        hostSlot,
+        isPrivate,
+        ammoReloadMode,
+        playerToken,
+        serverTick,
+      };
+      break;
+    }
     case MessageType.ROOM_STATE: {
       const roomCode = reader.readString();
       const phase = reader.readUint8() as RoomPhaseValue;
       const hostSlot = reader.readUint8();
       const isPrivate = reader.readUint8() === 1;
+      const ammoReloadMode = reader.readUint8();
+      if (!isAmmoReloadMode(ammoReloadMode)) {
+        throw new ProtocolDecodeError(
+          'INVALID_PAYLOAD',
+          `Invalid ammoReloadMode in ROOM_STATE: ${ammoReloadMode}.`,
+        );
+      }
       const countdownSec = reader.readUint8();
       const memberCount = reader.readUint8();
       const members: RoomMemberInfo[] = [];
@@ -391,6 +445,7 @@ export function decodePacket(input: ArrayBuffer | Uint8Array): DecodedPacket {
         phase,
         hostSlot,
         isPrivate,
+        ammoReloadMode,
         countdownSec,
         members,
       };
@@ -415,6 +470,7 @@ export function decodePacket(input: ArrayBuffer | Uint8Array): DecodedPacket {
           hp: reader.readUint16(),
           maxHp: reader.readUint16(),
           ammo: reader.readUint8() / AMMO_SCALE,
+          reloadProgress: reader.readUint8() / RELOAD_PROGRESS_SCALE,
           superCharge: reader.readUint8(),
           powerCubes: reader.readUint8(),
           flags: reader.readUint8(),
