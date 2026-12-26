@@ -13,7 +13,7 @@
     "build": "pnpm --filter @pawbrawl/protocol build && pnpm --filter @pawbrawl/core build && pnpm --filter @pawbrawl/server build && pnpm --filter @pawbrawl/client build",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm --filter @pawbrawl/protocol build && pnpm --filter @pawbrawl/core build && pnpm -r typecheck",
     "lint:ts": "eslint .",
     "lint:style": "stylelint \"apps/client/src/**/*.scss\"",
     "lint": "pnpm lint:ts && pnpm lint:style",
