@@ -1,4 +1,9 @@
-import { RoomPhase, type RoomSummary } from '@pawbrawl/protocol';
+import {
+  AmmoReloadMode,
+  type AmmoReloadModeValue,
+  RoomPhase,
+  type RoomSummary,
+} from '@pawbrawl/protocol';
 import type { ServerConfig } from './config.js';
 import { Room } from './Room.js';
 
@@ -65,19 +70,19 @@ export class RoomManager {
         return room;
       }
     }
-    return this.createRoom(false);
+    return this.createRoom(false, AmmoReloadMode.PER_SLOT);
   }
 
-  createPrivateRoom(): Room | null {
-    return this.createRoom(true);
+  createPrivateRoom(ammoReloadMode: AmmoReloadModeValue = AmmoReloadMode.PER_SLOT): Room | null {
+    return this.createRoom(true, ammoReloadMode);
   }
 
-  private createRoom(isPrivate: boolean): Room | null {
+  private createRoom(isPrivate: boolean, ammoReloadMode: AmmoReloadModeValue): Room | null {
     if (this.rooms.size >= this.config.maxRooms) {
       return null;
     }
     const code = generateRoomCode(this.rooms);
-    const room = new Room(code, isPrivate, this.config, (disposedCode) => {
+    const room = new Room(code, isPrivate, ammoReloadMode, this.config, (disposedCode) => {
       this.rooms.delete(disposedCode);
     });
     this.rooms.set(code, room);

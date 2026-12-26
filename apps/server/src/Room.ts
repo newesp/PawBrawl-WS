@@ -11,6 +11,8 @@ import {
   isBrawlerId,
 } from '@pawbrawl/core';
 import {
+  AmmoReloadMode,
+  type AmmoReloadModeValue,
   BinaryWriter,
   ErrorCode,
   type MatchEventMessage,
@@ -22,6 +24,7 @@ import {
   type RoomPhaseValue,
   type RoomSummary,
   encodePacket,
+  isAmmoReloadMode,
 } from '@pawbrawl/protocol';
 import type { ServerConfig } from './config.js';
 
@@ -68,6 +71,7 @@ export class Room {
   private readonly bots = new Map<number, BotController>();
 
   private phase: RoomPhaseValue = RoomPhase.WAITING;
+  private ammoReloadMode: AmmoReloadModeValue;
   private hostSlot = -1;
   private joinCounter = 0;
   private seqCounter = 0;
@@ -80,11 +84,13 @@ export class Room {
   constructor(
     roomCode: string,
     isPrivate: boolean,
+    ammoReloadMode: AmmoReloadModeValue,
     config: ServerConfig,
     onDispose: (roomCode: string) => void,
   ) {
     this.roomCode = roomCode;
     this.isPrivate = isPrivate;
+    this.ammoReloadMode = isPrivate ? ammoReloadMode : AmmoReloadMode.PER_SLOT;
     this.config = config;
     this.onDispose = onDispose;
     this.createdAt = Date.now();
@@ -93,6 +99,10 @@ export class Room {
 
   get currentPhase(): RoomPhaseValue {
     return this.phase;
+  }
+
+  get currentAmmoReloadMode(): AmmoReloadModeValue {
+    return this.ammoReloadMode;
   }
 
   get currentHostSlot(): number {
@@ -183,6 +193,7 @@ export class Room {
           slot: existing.slot,
           hostSlot: this.hostSlot,
           isPrivate: this.isPrivate,
+          ammoReloadMode: this.ammoReloadMode,
           playerToken: existing.playerToken,
           serverTick: this.simulation?.serverTick ?? 0,
         });
@@ -234,6 +245,7 @@ export class Room {
       slot: seat.slot,
       hostSlot: this.hostSlot,
       isPrivate: this.isPrivate,
+      ammoReloadMode: this.ammoReloadMode,
       playerToken: seat.playerToken,
       serverTick: 0,
     });
@@ -260,6 +272,25 @@ export class Room {
     if (this.phase !== RoomPhase.WAITING && this.phase !== RoomPhase.COUNTDOWN) return;
     if (!isBrawlerId(requestedBrawlerId)) return;
     seat.brawlerId = requestedBrawlerId;
+    this.lastActivityAt = Date.now();
+    this.broadcastRoomState();
+  }
+
+  setRoomSettings(slot: number, ammoReloadMode: AmmoReloadModeValue): void {
+    if (!this.isPrivate || this.phase !== RoomPhase.WAITING) return;
+    if (slot !== this.hostSlot) {
+      const seat = this.seats[slot];
+      if (seat) {
+        this.sendToSeat(seat, {
+          type: MessageType.ERROR,
+          code: ErrorCode.NOT_HOST,
+          message: 'Only the room Host can change room settings.',
+        });
+      }
+      return;
+    }
+    if (!isAmmoReloadMode(ammoReloadMode)) return;
+    this.ammoReloadMode = ammoReloadMode;
     this.lastActivityAt = Date.now();
     this.broadcastRoomState();
   }
@@ -298,6 +329,7 @@ export class Room {
       moveX: input.moveX,
       moveY: input.moveY,
       aimAngle: input.aimAngle,
+      aimRangeRatio: input.aimRangeRatio,
       flags: input.flags,
     });
     while (seat.inputQueue.length > MAX_INPUT_QUEUE) {
@@ -464,6 +496,7 @@ export class Room {
 
     this.simulation = new MatchSimulation(participants, {
       seed: Date.now() ^ (Math.random() * 0xffffffff),
+      ammoReloadMode: this.ammoReloadMode,
       onEvent: (event) => {
         this.broadcastMatchEvent(event);
       },
@@ -539,6 +572,7 @@ export class Room {
           moveX: next.moveX,
           moveY: next.moveY,
           aimAngle: next.aimAngle,
+          aimRangeRatio: next.aimRangeRatio,
           flags: next.flags,
           inputSeq: next.inputSeq,
         });
@@ -611,6 +645,7 @@ export class Room {
       phase: this.phase,
       hostSlot: this.hostSlot,
       isPrivate: this.isPrivate,
+      ammoReloadMode: this.ammoReloadMode,
       countdownSec: Math.max(0, Math.ceil(this.countdownRemainingMs / 1000)),
       members,
     });

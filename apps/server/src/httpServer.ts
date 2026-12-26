@@ -1,12 +1,54 @@
 import type http from 'node:http';
 import {
+  AmmoReloadMode,
+  type AmmoReloadModeValue,
   PROTOCOL_VERSION,
   type CreateRoomResponse,
   type HealthResponse,
   type MatchmakeResponse,
+  isAmmoReloadMode,
 } from '@pawbrawl/protocol';
 import type { ServerConfig } from './config.js';
 import type { RoomManager } from './RoomManager.js';
+
+const MAX_JSON_BODY_BYTES = 2048;
+
+function readOptionalJsonBody(req: http.IncomingMessage): Promise<unknown> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let exceeded = false;
+    req.on('data', (chunk: Buffer | string) => {
+      if (exceeded) return;
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+      totalBytes += buf.byteLength;
+      if (totalBytes > MAX_JSON_BODY_BYTES) {
+        exceeded = true;
+        return;
+      }
+      chunks.push(buf);
+    });
+    req.on('end', () => {
+      if (exceeded || chunks.length === 0) {
+        resolve(null);
+        return;
+      }
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (raw.length === 0) {
+        resolve(null);
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        resolve(null);
+      }
+    });
+    req.on('error', () => {
+      resolve(null);
+    });
+  });
+}
 
 function applyCors(
   req: http.IncomingMessage,
@@ -79,17 +121,27 @@ export function createHttpHandler(
     }
 
     if (req.method === 'POST' && url.pathname === '/api/rooms') {
-      const room = roomManager.createPrivateRoom();
-      if (!room) {
-        sendJson(res, 503, { error: 'SERVER_CAPACITY_FULL' });
-        return;
-      }
-      const payload: CreateRoomResponse = {
-        roomCode: room.roomCode,
-        isPrivate: true,
-        wsPath: '/ws',
-      };
-      sendJson(res, 201, payload);
+      void readOptionalJsonBody(req).then((body) => {
+        if (res.writableEnded) return;
+        let ammoReloadMode: AmmoReloadModeValue = AmmoReloadMode.PER_SLOT;
+        if (typeof body === 'object' && body !== null && 'ammoReloadMode' in body) {
+          if (isAmmoReloadMode(body.ammoReloadMode)) {
+            ammoReloadMode = body.ammoReloadMode;
+          }
+        }
+        const room = roomManager.createPrivateRoom(ammoReloadMode);
+        if (!room) {
+          sendJson(res, 503, { error: 'SERVER_CAPACITY_FULL' });
+          return;
+        }
+        const payload: CreateRoomResponse = {
+          roomCode: room.roomCode,
+          isPrivate: true,
+          wsPath: '/ws',
+          ammoReloadMode: room.currentAmmoReloadMode,
+        };
+        sendJson(res, 201, payload);
+      });
       return;
     }
 

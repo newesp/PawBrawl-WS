@@ -173,6 +173,9 @@ export function attachWebSocketServer(
         case MessageType.SPECTATE_TARGET:
           session.room?.setSpectateTarget(session.slot, msg.targetSlot);
           break;
+        case MessageType.SET_ROOM_SETTINGS:
+          session.room?.setRoomSettings(session.slot, msg.ammoReloadMode);
+          break;
         case MessageType.PING:
           sendPacket(
             ws,

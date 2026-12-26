@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import {
+  AmmoReloadMode,
   ErrorCode,
   InputFlags,
   MessageType,
   PROTOCOL_VERSION,
   RoomPhase,
+  type CreateRoomResponse,
   type DecodedPacket,
   type HealthResponse,
   type ProtocolMessage,
@@ -270,6 +272,7 @@ describe('@pawbrawl/server integration', () => {
       moveX: 1,
       moveY: 0,
       aimAngle: 0,
+      aimRangeRatio: 1,
       flags: InputFlags.FIRE,
     });
 
@@ -342,6 +345,7 @@ describe('@pawbrawl/server integration', () => {
       moveX: 1,
       moveY: 0,
       aimAngle: 0,
+      aimRangeRatio: 1,
       flags: InputFlags.FIRE,
     });
     c1.send({
@@ -350,6 +354,7 @@ describe('@pawbrawl/server integration', () => {
       moveX: 0,
       moveY: 0,
       aimAngle: 0,
+      aimRangeRatio: 1,
       flags: 0,
     });
 
@@ -371,5 +376,125 @@ describe('@pawbrawl/server integration', () => {
     expect(ackedSeqs).toContain(2);
     expect(endSelf.x).toBeGreaterThan(startSelf.x + 5);
     expect(endSelf.ammo).toBeLessThan(3);
+  });
+
+  it('supports private room ammoReloadMode creation, host live toggle, and magazine match simulation', async () => {
+    const { url, wsUrl } = await boot();
+    const createRes = await fetch(`${url}/api/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ammoReloadMode: AmmoReloadMode.MAGAZINE }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as CreateRoomResponse;
+    expect(created.ammoReloadMode).toBe(AmmoReloadMode.MAGAZINE);
+
+    const host = await TestClient.connect(wsUrl);
+    const guest = await TestClient.connect(wsUrl);
+    clients.push(host, guest);
+
+    host.send({
+      type: MessageType.JOIN_ROOM,
+      roomCode: created.roomCode,
+      nickname: 'HostMag',
+      brawlerId: 0,
+      playerToken: '',
+    });
+    const hostWelcome = await host.nextOfType(MessageType.WELCOME);
+    expect(hostWelcome.ammoReloadMode).toBe(AmmoReloadMode.MAGAZINE);
+    const initialState = await host.nextOfType(MessageType.ROOM_STATE);
+    expect(initialState.ammoReloadMode).toBe(AmmoReloadMode.MAGAZINE);
+
+    guest.send({
+      type: MessageType.JOIN_ROOM,
+      roomCode: created.roomCode,
+      nickname: 'GuestMag',
+      brawlerId: 4,
+      playerToken: '',
+    });
+    const guestWelcome = await guest.nextOfType(MessageType.WELCOME);
+    expect(guestWelcome.ammoReloadMode).toBe(AmmoReloadMode.MAGAZINE);
+    await guest.nextOfType(MessageType.ROOM_STATE);
+
+    // Non-host attempting SET_ROOM_SETTINGS gets NOT_HOST.
+    guest.send({
+      type: MessageType.SET_ROOM_SETTINGS,
+      ammoReloadMode: AmmoReloadMode.PER_SLOT,
+    });
+    const notHostErr = await guest.nextOfType(MessageType.ERROR);
+    expect(notHostErr.code).toBe(ErrorCode.NOT_HOST);
+
+    // Host toggles to PER_SLOT and back to MAGAZINE; guest receives updated ROOM_STATE.
+    host.send({
+      type: MessageType.SET_ROOM_SETTINGS,
+      ammoReloadMode: AmmoReloadMode.PER_SLOT,
+    });
+    const perSlotState = await new Promise<RoomStateMessage>((resolve) => {
+      const wait = async (): Promise<void> => {
+        const rs = await guest.nextOfType(MessageType.ROOM_STATE);
+        if (rs.ammoReloadMode === AmmoReloadMode.PER_SLOT) {
+          resolve(rs);
+          return;
+        }
+        await wait();
+      };
+      void wait();
+    });
+    expect(perSlotState.ammoReloadMode).toBe(AmmoReloadMode.PER_SLOT);
+
+    host.send({
+      type: MessageType.SET_ROOM_SETTINGS,
+      ammoReloadMode: AmmoReloadMode.MAGAZINE,
+    });
+    const magState = await new Promise<RoomStateMessage>((resolve) => {
+      const wait = async (): Promise<void> => {
+        const rs = await guest.nextOfType(MessageType.ROOM_STATE);
+        if (rs.ammoReloadMode === AmmoReloadMode.MAGAZINE) {
+          resolve(rs);
+          return;
+        }
+        await wait();
+      };
+      void wait();
+    });
+    expect(magState.ammoReloadMode).toBe(AmmoReloadMode.MAGAZINE);
+
+    // Start match in MAGAZINE mode; fire 1 shot then trigger manual RELOAD -> reloadProgress > 0.
+    host.send({ type: MessageType.START_MATCH });
+    await host.nextOfType(MessageType.SNAPSHOT);
+
+    host.send({
+      type: MessageType.PLAYER_INPUT,
+      inputSeq: 1,
+      moveX: 0,
+      moveY: 0,
+      aimAngle: 0,
+      aimRangeRatio: 0.5,
+      flags: InputFlags.FIRE,
+    });
+    host.send({
+      type: MessageType.PLAYER_INPUT,
+      inputSeq: 2,
+      moveX: 0,
+      moveY: 0,
+      aimAngle: 0,
+      aimRangeRatio: 0.5,
+      flags: InputFlags.RELOAD,
+    });
+
+    const reloadingSnap = await new Promise<SnapshotMessage>((resolve) => {
+      const wait = async (): Promise<void> => {
+        const snap = await host.nextOfType(MessageType.SNAPSHOT);
+        const self = snap.brawlers.find((b) => b.slot === hostWelcome.slot);
+        if (snap.lastProcessedInputSeq >= 2 && self && self.reloadProgress > 0) {
+          resolve(snap);
+          return;
+        }
+        await wait();
+      };
+      void wait();
+    });
+    const selfReloading = reloadingSnap.brawlers.find((b) => b.slot === hostWelcome.slot)!;
+    expect(selfReloading.reloadProgress).toBeGreaterThan(0);
   });
 });
