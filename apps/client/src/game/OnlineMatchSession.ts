@@ -35,7 +35,6 @@ export class OnlineMatchSession {
   private focusSlot: number;
   private inputSeq = 1;
   private lastAimAngle = 0;
-  private lastAiming = false;
   private lastShotAudioMs = 0;
   private lastSampled: SnapshotMessage | null = null;
   private lastEventUnsub: (() => void) | null = null;
@@ -122,7 +121,6 @@ export class OnlineMatchSession {
       : undefined;
     const sampled = this.input.sample(screen.x, screen.y, autoAimAngle);
     this.lastAimAngle = sampled.aimAngle;
-    this.lastAiming = sampled.aiming;
     if (self) {
       this.input.setSuperReady(self.superCharge >= 100);
     }
@@ -176,13 +174,26 @@ export class OnlineMatchSession {
       this.focusSlot = this.localSlot;
     }
 
+    let aimAngle = this.lastAimAngle;
+    let aiming = false;
+    if (self && !isSpectating) {
+      const screen = this.renderer.getScreenCoords(self.x, self.y);
+      const autoAimAngle = this.input.isJoysticksVisible
+        ? findAutoAimTargetAngle(snap, this.localSlot)
+        : undefined;
+      const aim = this.input.sampleAim(screen.x, screen.y, autoAimAngle);
+      aimAngle = aim.aimAngle;
+      aiming = aim.aiming;
+      this.lastAimAngle = aimAngle;
+    }
+
     this.renderer.renderSnapshot(
       snap,
       this.tiles,
       this.focusSlot,
       {
-        angle: this.lastAimAngle,
-        aiming: this.lastAiming && !isSpectating,
+        angle: aimAngle,
+        aiming,
         localSlot: this.localSlot,
       },
       frameDt,

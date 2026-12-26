@@ -313,4 +313,63 @@ describe('@pawbrawl/server integration', () => {
     await new Promise((r) => setTimeout(r, 80));
     expect(srv.roomManager.activeRoomCount).toBe(0);
   });
+
+  it('queues same-tick tap and release inputs so movement and shots are not overwritten', async () => {
+    const { url, wsUrl } = await boot();
+    const { roomCode } = (await (await fetch(`${url}/api/rooms`, { method: 'POST' })).json()) as {
+      roomCode: string;
+    };
+
+    const c1 = await TestClient.connect(wsUrl);
+    clients.push(c1);
+    c1.send({
+      type: MessageType.JOIN_ROOM,
+      roomCode,
+      nickname: 'Tapper',
+      brawlerId: 0,
+      playerToken: '',
+    });
+    const welcome = await c1.nextOfType(MessageType.WELCOME);
+    c1.send({ type: MessageType.START_MATCH });
+
+    const initialSnap = await c1.nextOfType(MessageType.SNAPSHOT);
+    const startSelf = initialSnap.brawlers.find((b) => b.slot === welcome.slot)!;
+
+    // Send a short move + fire tap followed immediately by a release inside the same 50ms tick.
+    c1.send({
+      type: MessageType.PLAYER_INPUT,
+      inputSeq: 1,
+      moveX: 1,
+      moveY: 0,
+      aimAngle: 0,
+      flags: InputFlags.FIRE,
+    });
+    c1.send({
+      type: MessageType.PLAYER_INPUT,
+      inputSeq: 2,
+      moveX: 0,
+      moveY: 0,
+      aimAngle: 0,
+      flags: 0,
+    });
+
+    const ackedSeqs: number[] = [];
+    let finalSnap: SnapshotMessage | null = null;
+    while (!finalSnap) {
+      const s = await c1.nextOfType(MessageType.SNAPSHOT);
+      if (s.lastProcessedInputSeq > 0) {
+        ackedSeqs.push(s.lastProcessedInputSeq);
+      }
+      if (s.lastProcessedInputSeq >= 2) {
+        finalSnap = s;
+      }
+    }
+
+    const endSelf = finalSnap.brawlers.find((b) => b.slot === welcome.slot)!;
+    // Input #1 must have been simulated on its own tick before #2 stopped movement.
+    expect(ackedSeqs).toContain(1);
+    expect(ackedSeqs).toContain(2);
+    expect(endSelf.x).toBeGreaterThan(startSelf.x + 5);
+    expect(endSelf.ammo).toBeLessThan(3);
+  });
 });

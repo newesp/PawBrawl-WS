@@ -296,7 +296,11 @@ async function bootstrap(): Promise<void> {
         stopActiveSessions();
         resultUI.show(msg.rankings, localSlot);
       } else if (msg.type === MessageType.ERROR) {
-        lobbyUI.showError(msg.message);
+        if (onlineSession) {
+          hudUI.showToast(msg.message, 3000);
+        } else {
+          lobbyUI.showError(msg.message);
+        }
       }
     });
 

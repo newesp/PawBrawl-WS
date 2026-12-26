@@ -36,6 +36,8 @@ export interface RoomSeat {
   socket: WebSocket | null;
   disconnectTimer: NodeJS.Timeout | null;
   lastProcessedInputSeq: number;
+  lastEnqueuedInputSeq: number;
+  readonly inputQueue: PlayerInputMessage[];
   spectateSlot: number | null;
 }
 
@@ -52,6 +54,7 @@ export interface JoinRoomError {
 }
 
 const BOT_NAMES = ['Bot-Jet', 'Bot-Bear', 'Bot-Volt', 'Bot-Fox', 'Bot-Frog', 'Bot-Dash'] as const;
+const MAX_INPUT_QUEUE = 4;
 
 export class Room {
   readonly roomCode: string;
@@ -70,7 +73,7 @@ export class Room {
   private seqCounter = 0;
   private lastActivityAt: number;
   private countdownRemainingMs = 0;
-  private tickInterval: NodeJS.Timeout | null = null;
+  private tickTimer: NodeJS.Timeout | null = null;
   private simulation: MatchSimulation | null = null;
   private disposed = false;
 
@@ -168,6 +171,8 @@ export class Room {
         }
         existing.socket = socket;
         existing.connected = true;
+        existing.inputQueue.length = 0;
+        existing.lastEnqueuedInputSeq = existing.lastProcessedInputSeq;
         if (this.simulation) {
           this.simulation.setBotControl(existing.slot, false);
           this.bots.delete(existing.slot);
@@ -213,6 +218,8 @@ export class Room {
       socket,
       disconnectTimer: null,
       lastProcessedInputSeq: 0,
+      lastEnqueuedInputSeq: 0,
+      inputQueue: [],
       spectateSlot: null,
     };
     this.seats[slot] = seat;
@@ -281,16 +288,28 @@ export class Room {
     const seat = this.seats[slot];
     if (!seat || seat.isBot) return;
     this.lastActivityAt = Date.now();
-    if (input.inputSeq > seat.lastProcessedInputSeq) {
-      seat.lastProcessedInputSeq = input.inputSeq;
+    if (input.inputSeq <= seat.lastEnqueuedInputSeq) {
+      return;
     }
-    this.simulation.submitInput(slot, {
+    seat.lastEnqueuedInputSeq = input.inputSeq;
+    seat.inputQueue.push({
+      type: MessageType.PLAYER_INPUT,
+      inputSeq: input.inputSeq,
       moveX: input.moveX,
       moveY: input.moveY,
       aimAngle: input.aimAngle,
       flags: input.flags,
-      inputSeq: input.inputSeq,
     });
+    while (seat.inputQueue.length > MAX_INPUT_QUEUE) {
+      const dropped = seat.inputQueue.shift();
+      const head = seat.inputQueue[0];
+      if (dropped && head) {
+        seat.inputQueue[0] = {
+          ...head,
+          flags: head.flags | dropped.flags,
+        };
+      }
+    }
   }
 
   setSpectateTarget(slot: number, targetSlot: number): void {
@@ -310,6 +329,7 @@ export class Room {
     }
     seat.socket = null;
     seat.connected = false;
+    seat.inputQueue.length = 0;
 
     if (this.phase === RoomPhase.WAITING || this.phase === RoomPhase.COUNTDOWN) {
       this.seats[slot] = null;
@@ -378,6 +398,7 @@ export class Room {
   private convertSeatToBot(seat: RoomSeat): void {
     seat.isBot = true;
     seat.connected = true;
+    seat.inputQueue.length = 0;
     if (this.simulation) {
       const entity = this.simulation.findBrawler(seat.slot);
       if (entity) {
@@ -427,6 +448,8 @@ export class Room {
           socket: null,
           disconnectTimer: null,
           lastProcessedInputSeq: 0,
+          lastEnqueuedInputSeq: 0,
+          inputQueue: [],
           spectateSlot: null,
         };
         this.seats[slot] = seat;
@@ -458,17 +481,35 @@ export class Room {
   }
 
   private startLoop(): void {
-    if (this.tickInterval !== null) return;
-    const intervalMs = Math.round(1000 / SIM_TICK_RATE);
-    this.tickInterval = setInterval(() => {
-      this.onTick(intervalMs);
-    }, intervalMs);
+    if (this.tickTimer !== null) return;
+    const intervalMs = 1000 / SIM_TICK_RATE;
+    let nextTickAt = Date.now() + intervalMs;
+    const schedule = (): void => {
+      const delay = Math.max(0, nextTickAt - Date.now());
+      this.tickTimer = setTimeout(() => {
+        this.tickTimer = null;
+        if (this.disposed) return;
+        this.onTick(intervalMs);
+        if (
+          !this.disposed &&
+          (this.phase === RoomPhase.COUNTDOWN || this.phase === RoomPhase.PLAYING)
+        ) {
+          nextTickAt += intervalMs;
+          const now = Date.now();
+          if (nextTickAt < now - intervalMs * 2) {
+            nextTickAt = now + intervalMs;
+          }
+          schedule();
+        }
+      }, delay);
+    };
+    schedule();
   }
 
   private stopLoop(): void {
-    if (this.tickInterval !== null) {
-      clearInterval(this.tickInterval);
-      this.tickInterval = null;
+    if (this.tickTimer !== null) {
+      clearTimeout(this.tickTimer);
+      this.tickTimer = null;
     }
   }
 
@@ -488,6 +529,21 @@ export class Room {
     }
 
     if (this.phase === RoomPhase.PLAYING && this.simulation) {
+      // Drain at most one queued input per human seat per tick so short taps are never overwritten.
+      for (const seat of this.seats) {
+        if (!seat || seat.isBot || seat.inputQueue.length === 0) continue;
+        const next = seat.inputQueue.shift();
+        if (!next) continue;
+        seat.lastProcessedInputSeq = next.inputSeq;
+        this.simulation.submitInput(seat.slot, {
+          moveX: next.moveX,
+          moveY: next.moveY,
+          aimAngle: next.aimAngle,
+          flags: next.flags,
+          inputSeq: next.inputSeq,
+        });
+      }
+
       // Run Bot FSM controllers.
       for (const bot of this.bots.values()) {
         const input = bot.update(SIM_DT);

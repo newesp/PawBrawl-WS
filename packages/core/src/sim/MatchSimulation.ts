@@ -663,10 +663,8 @@ export class MatchSimulation {
         this.executeWeaponAction(b, false);
       }
 
-      // Clear one-shot fire/super triggers so inputs don't double-fire without fresh client packet.
-      if (b.isBot) {
-        b.lastInput.flags = 0;
-      }
+      // Clear one-shot fire/super triggers so delayed packets never double-fire a single tap.
+      b.lastInput.flags = 0;
     }
 
     // Soft separation between overlapping brawlers.

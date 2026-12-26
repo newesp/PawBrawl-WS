@@ -192,4 +192,23 @@ describe('@pawbrawl/core MatchSimulation', () => {
     expect(sim.isEnded).toBe(true);
     expect(sim.getRankings()).toHaveLength(2);
   });
+
+  it('clears one-shot FIRE flags after simulating a tick for human players too', () => {
+    const sim = new MatchSimulation([
+      { slot: 0, brawlerId: 0, isBot: false, nickname: 'Human' },
+      { slot: 1, brawlerId: 1, isBot: true, nickname: 'Target' },
+    ]);
+    const human = sim.findBrawler(0)!;
+    human.x = 600;
+    human.y = 800;
+
+    // Submit a single FIRE tap and advance 8 ticks (0.4s > 0.22s fireCooldown) with no new input.
+    sim.submitInput(0, { moveX: 0, moveY: 0, aimAngle: 0, flags: InputFlags.FIRE, inputSeq: 1 });
+    for (let i = 0; i < 8; i++) {
+      sim.step(SIM_DT);
+    }
+
+    // Only one shot should fire: 3 - 1 + (0.4 / 0.9) ≈ 2.44 ammo. A stuck flag would fire twice (< 2).
+    expect(human.ammo).toBeGreaterThan(2);
+  });
 });

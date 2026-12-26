@@ -12,3 +12,5 @@
 
 - `packages/core` 的移動與碰撞步進函式必須支援被前端重演（reconciliation）與被伺服器權威執行，邏輯必須完全一致。
 - 遠端實體呈現固定約 100ms 的視覺延遲，因此命中判定完全以伺服器權威狀態為準。
+- 伺服器 `Room` 為每位真人玩家維護上限 4 筆的 FIFO `inputQueue`，每個 tick 取出 1 筆模擬並推進 `lastProcessedInputSeq`，避免同一個 50ms tick 內抵達的短按移動與開火被放開封包覆蓋；佇列滿載丟棄最舊項目時會保留其一次性動作旗標（`FIRE`、`SUPER`、`AUTO_AIM`），且 `MatchSimulation` 在步進結束後統一清除一次性旗標以防止延遲封包重複觸發。
+- 前端 `InputManager` 在 `window` 監聽 `pointermove`、`blur` 與 `pointercancel`，並在失焦或切換分頁時清除按鍵集合與滑鼠狀態；瞄準角透過無副作用的 `sampleAim()` 在 `render()` 每幀重算，避免受限於 20 Hz 的 `fixedUpdate` 頻率或被 HUD 遮擋。

@@ -46,7 +46,6 @@ export class OfflineMatchSession {
   private focusSlot = 0;
   private inputSeq = 1;
   private lastAimAngle = 0;
-  private lastAiming = false;
   private endedNotified = false;
   private readonly prevBrawlers = new Map<number, { x: number; y: number; aimAngle: number }>();
   private prevProjectiles: readonly SnapshotProjectile[] = [];
@@ -137,7 +136,6 @@ export class OfflineMatchSession {
       );
       const sampled = this.input.sample(screen.x, screen.y, autoAimAngle);
       this.lastAimAngle = sampled.aimAngle;
-      this.lastAiming = sampled.aiming;
       this.input.setSuperReady(self.superCharge >= 100);
 
       if (
@@ -223,13 +221,30 @@ export class OfflineMatchSession {
     const viewerSlot = isSpectating ? this.focusSlot : this.localSlot;
     const rawSnap = this.sim.toSnapshotForViewer(viewerSlot, this.inputSeq);
     const snap = this.interpolateSnapshot(rawSnap, alpha);
+
+    let aimAngle = this.lastAimAngle;
+    let aiming = false;
+    if (!isSpectating) {
+      const selfSnap = snap.brawlers.find((b) => b.slot === this.localSlot);
+      if (selfSnap) {
+        const screen = this.renderer.getScreenCoords(selfSnap.x, selfSnap.y);
+        const autoAimAngle = this.input.isJoysticksVisible
+          ? findAutoAimTargetAngle(snap, this.localSlot)
+          : undefined;
+        const aim = this.input.sampleAim(screen.x, screen.y, autoAimAngle);
+        aimAngle = aim.aimAngle;
+        aiming = aim.aiming;
+        this.lastAimAngle = aimAngle;
+      }
+    }
+
     this.renderer.renderSnapshot(
       snap,
       this.sim.tiles,
       this.focusSlot,
       {
-        angle: this.lastAimAngle,
-        aiming: this.lastAiming && !isSpectating,
+        angle: aimAngle,
+        aiming,
         localSlot: this.localSlot,
       },
       frameDt,

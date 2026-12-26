@@ -1,12 +1,15 @@
 import { InputFlags } from '@pawbrawl/protocol';
 import { VirtualJoystick } from './VirtualJoystick.js';
 
-export interface SampledInput {
+export interface SampledAim {
+  readonly aimAngle: number;
+  readonly aiming: boolean;
+}
+
+export interface SampledInput extends SampledAim {
   moveX: number;
   moveY: number;
-  aimAngle: number;
   flags: number;
-  aiming: boolean;
 }
 
 const AIM_DEADZONE = 0.18;
@@ -74,9 +77,12 @@ export class InputManager {
 
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
-    this.stageEl.addEventListener('pointermove', this.handlePointerMove);
+    window.addEventListener('blur', this.handleWindowBlur);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    window.addEventListener('pointermove', this.handlePointerMove);
     this.stageEl.addEventListener('pointerdown', this.handlePointerDown);
     window.addEventListener('pointerup', this.handlePointerUp);
+    window.addEventListener('pointercancel', this.handlePointerUp);
     this.stageEl.addEventListener('contextmenu', this.handleContextMenu);
   }
 
@@ -92,13 +98,21 @@ export class InputManager {
   setMatchActive(active: boolean): void {
     this.matchActive = active;
     if (!active) {
-      this.moveStick.reset();
-      this.aimStick.reset();
-      this.aimStickPendingShot = false;
-      this.pendingSuperFlag = false;
-      this.pendingSuperAutoAim = false;
+      this.resetTransientInputs();
     }
     this.applyJoystickVisibility();
+  }
+
+  private resetTransientInputs(): void {
+    this.keys.clear();
+    this.mouseDown = false;
+    this.moveStick.reset();
+    this.aimStick.reset();
+    this.aimStickPendingShot = false;
+    this.aimStickPendingAutoAim = false;
+    this.aimStickSampledWhileActive = false;
+    this.pendingSuperFlag = false;
+    this.pendingSuperAutoAim = false;
   }
 
   setSuperReady(ready: boolean): void {
@@ -108,6 +122,29 @@ export class InputManager {
   private applyJoystickVisibility(): void {
     const show = this.joysticksVisible && this.matchActive;
     this.joystickLayer.classList.toggle('hidden', !show);
+  }
+
+  sampleAim(selfScreenX: number, selfScreenY: number, autoAimAngle?: number): SampledAim {
+    if (!this.joysticksVisible) {
+      return {
+        aimAngle: Math.atan2(this.mouseScreenY - selfScreenY, this.mouseScreenX - selfScreenX),
+        aiming: true,
+      };
+    }
+
+    if (this.aimStick.state.active) {
+      const aimAngle =
+        this.aimStick.state.magnitude > AIM_DEADZONE
+          ? this.aimStick.state.angle
+          : (autoAimAngle ?? this.lastMobileAimAngle);
+      return { aimAngle, aiming: true };
+    }
+
+    const aimAngle =
+      this.moveStick.state.active && this.moveStick.state.magnitude > 0.15
+        ? this.moveStick.state.angle
+        : this.lastMobileAimAngle;
+    return { aimAngle, aiming: false };
   }
 
   sample(selfScreenX: number, selfScreenY: number, autoAimAngle?: number): SampledInput {
@@ -190,7 +227,14 @@ export class InputManager {
     if (e.code === 'KeyQ' || e.code === 'KeyE') {
       this.pendingSuperFlag = true;
     }
-    if (e.code === 'Space') {
+    if (
+      this.matchActive &&
+      (e.code === 'Space' ||
+        e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight')
+    ) {
       e.preventDefault();
     }
   };
@@ -199,15 +243,33 @@ export class InputManager {
     this.keys.delete(e.code);
   };
 
+  private readonly handleWindowBlur = (): void => {
+    this.resetTransientInputs();
+  };
+
+  private readonly handleVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.resetTransientInputs();
+    }
+  };
+
   private readonly handlePointerMove = (e: PointerEvent): void => {
-    if (e.pointerType === 'mouse') {
+    if (e.pointerType !== 'touch') {
       this.mouseScreenX = e.clientX;
       this.mouseScreenY = e.clientY;
     }
   };
 
   private readonly handlePointerDown = (e: PointerEvent): void => {
-    if (e.pointerType !== 'mouse') return;
+    if (e.pointerType === 'touch') return;
+    if (
+      typeof document !== 'undefined' &&
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body &&
+      typeof document.activeElement.blur === 'function'
+    ) {
+      document.activeElement.blur();
+    }
     this.mouseScreenX = e.clientX;
     this.mouseScreenY = e.clientY;
     if (e.button === 0) {
@@ -218,7 +280,7 @@ export class InputManager {
   };
 
   private readonly handlePointerUp = (e: PointerEvent): void => {
-    if (e.button === 0) {
+    if (e.type === 'pointercancel' || e.button === 0) {
       this.mouseDown = false;
     }
   };
@@ -240,9 +302,12 @@ export class InputManager {
     this.superBtn.removeEventListener('pointerdown', this.handleSuperTap);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
-    this.stageEl.removeEventListener('pointermove', this.handlePointerMove);
+    window.removeEventListener('blur', this.handleWindowBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    window.removeEventListener('pointermove', this.handlePointerMove);
     this.stageEl.removeEventListener('pointerdown', this.handlePointerDown);
     window.removeEventListener('pointerup', this.handlePointerUp);
+    window.removeEventListener('pointercancel', this.handlePointerUp);
     this.stageEl.removeEventListener('contextmenu', this.handleContextMenu);
     this.joystickLayer.remove();
   }
