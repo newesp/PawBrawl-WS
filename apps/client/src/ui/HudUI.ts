@@ -292,6 +292,16 @@ export class HudUI {
       const ready = self.superCharge >= 100;
       this.superGauge.classList.toggle('is-ready', ready);
       this.superGauge.textContent = ready ? 'SUPER' : `${Math.round(self.superCharge)}%`;
+    } else {
+      this.ammoPipsEl.classList.remove('is-reloading');
+      this.ammoStatusEl.classList.add('hidden');
+      this.ammoStatusEl.classList.remove('is-reloading');
+      for (let i = 0; i < MAX_AMMO; i++) {
+        const fill = this.ammoFills[i];
+        if (fill) fill.style.width = '0%';
+      }
+      this.superGauge.classList.remove('is-ready');
+      this.superGauge.textContent = '0%';
     }
 
     if (tiles) {
