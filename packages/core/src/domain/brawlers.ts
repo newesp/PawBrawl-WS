@@ -1,5 +1,18 @@
 export type BrawlerId = 0 | 1 | 2 | 3 | 4 | 5;
 
+export type AimReticleSpec =
+  | { readonly kind: 'line'; readonly splashRadius?: number }
+  | {
+      readonly kind: 'lobbed';
+      readonly splashRadius: number;
+      readonly minRangeRatio: number;
+      readonly maxRangeRatio: number;
+      readonly arcHeight: number;
+    };
+
+export const MAGAZINE_RELOAD_MULTIPLIER = 1.35;
+export const MAGAZINE_IDLE_RELOAD_DELAY_SEC = 1.5;
+
 export interface BrawlerConfig {
   readonly id: BrawlerId;
   readonly slug: string;
@@ -14,6 +27,7 @@ export interface BrawlerConfig {
   readonly projectileSpeed: number;
   readonly projectileRadius: number;
   readonly superChargePerHit: number; // 0..100
+  readonly aimReticle: AimReticleSpec;
   readonly attackSummary: string;
   readonly superSummary: string;
   readonly statBars: {
@@ -38,6 +52,7 @@ export const BRAWLER_CONFIGS: readonly BrawlerConfig[] = [
     projectileSpeed: 760,
     projectileRadius: 10,
     superChargePerHit: 18,
+    aimReticle: { kind: 'line' },
     attackSummary: '3 連發快速光彈',
     superSummary: '噴射衝刺並擊退沿途敵人',
     statBars: { offense: 4, health: 2, mobility: 5 },
@@ -56,6 +71,7 @@ export const BRAWLER_CONFIGS: readonly BrawlerConfig[] = [
     projectileSpeed: 540,
     projectileRadius: 16,
     superChargePerHit: 28,
+    aimReticle: { kind: 'line', splashRadius: 68 },
     attackSummary: '高傷害範圍爆裂火箭',
     superSummary: '巨型火箭（可炸毀紅磚掩體）',
     statBars: { offense: 5, health: 5, mobility: 2 },
@@ -74,6 +90,7 @@ export const BRAWLER_CONFIGS: readonly BrawlerConfig[] = [
     projectileSpeed: 680,
     projectileRadius: 11,
     superChargePerHit: 16,
+    aimReticle: { kind: 'line' },
     attackSummary: '扇形 3 發電弧散彈',
     superSummary: '雷電震波（範圍傷害 + 減速）',
     statBars: { offense: 4, health: 4, mobility: 4 },
@@ -92,6 +109,7 @@ export const BRAWLER_CONFIGS: readonly BrawlerConfig[] = [
     projectileSpeed: 980,
     projectileRadius: 9,
     superChargePerHit: 32,
+    aimReticle: { kind: 'line' },
     attackSummary: '超高速長距離狙擊彈',
     superSummary: '3 連發穿透雷射光束',
     statBars: { offense: 5, health: 2, mobility: 3 },
@@ -110,6 +128,13 @@ export const BRAWLER_CONFIGS: readonly BrawlerConfig[] = [
     projectileSpeed: 420,
     projectileRadius: 14,
     superChargePerHit: 26,
+    aimReticle: {
+      kind: 'lobbed',
+      splashRadius: 74,
+      minRangeRatio: 0.2,
+      maxRangeRatio: 1.0,
+      arcHeight: 90,
+    },
     attackSummary: '可越牆的星際拋物線爆彈',
     superSummary: '3 連發區域轟炸',
     statBars: { offense: 4, health: 3, mobility: 3 },
@@ -128,6 +153,7 @@ export const BRAWLER_CONFIGS: readonly BrawlerConfig[] = [
     projectileSpeed: 640,
     projectileRadius: 13,
     superChargePerHit: 22,
+    aimReticle: { kind: 'line' },
     attackSummary: '高速雙重連擊',
     superSummary: '能量護盾突進並擊退反傷',
     statBars: { offense: 3, health: 5, mobility: 4 },
@@ -143,12 +169,25 @@ export function getBrawlerConfig(id: number): BrawlerConfig {
   return BRAWLER_CONFIGS[safeId] ?? BRAWLER_CONFIGS[0]!;
 }
 
+export function resolveLobbedDistance(config: BrawlerConfig, aimRangeRatio: number): number {
+  const ratio = Number.isFinite(aimRangeRatio) ? aimRangeRatio : 1;
+  const minRatio = config.aimReticle.kind === 'lobbed' ? config.aimReticle.minRangeRatio : 0.2;
+  const maxRatio = config.aimReticle.kind === 'lobbed' ? config.aimReticle.maxRangeRatio : 1.0;
+  const clamped = Math.max(minRatio, Math.min(maxRatio, ratio));
+  return config.attackRange * clamped;
+}
+
+export function getMagazineReloadDuration(config: BrawlerConfig): number {
+  return config.reloadSec * MAGAZINE_RELOAD_MULTIPLIER;
+}
+
 export interface WeaponActionContext {
   readonly ownerSlot: number;
   readonly config: BrawlerConfig;
   readonly x: number;
   readonly y: number;
   readonly aimAngle: number;
+  readonly aimRangeRatio: number;
   readonly damageMultiplier: number;
   spawnProjectile(spec: ProjectileSpawnSpec): void;
   startDash(angle: number, speed: number, durationSec: number, knockbackDamage: number): void;
@@ -229,7 +268,7 @@ function makeLinearProjectile(
 function makeLobbedProjectile(
   ctx: WeaponActionContext,
   angleOffset: number,
-  distanceScale: number,
+  dist: number,
   options: {
     damage: number;
     radius: number;
@@ -239,7 +278,6 @@ function makeLobbedProjectile(
   },
 ): ProjectileSpawnSpec {
   const angle = ctx.aimAngle + angleOffset;
-  const dist = ctx.config.attackRange * distanceScale;
   const targetX = ctx.x + Math.cos(angle) * dist;
   const targetY = ctx.y + Math.sin(angle) * dist;
   const flightDurationSec = Math.max(0.35, Math.min(0.85, dist / ctx.config.projectileSpeed));
@@ -336,8 +374,9 @@ class TurboFoxStrategy implements BrawlerWeaponStrategy {
 
 class AstroFrogStrategy implements BrawlerWeaponStrategy {
   firePrimary(ctx: WeaponActionContext): void {
+    const dist = resolveLobbedDistance(ctx.config, ctx.aimRangeRatio);
     ctx.spawnProjectile(
-      makeLobbedProjectile(ctx, 0, 0.88, {
+      makeLobbedProjectile(ctx, 0, dist, {
         damage: ctx.config.attackDamage,
         radius: ctx.config.projectileRadius,
         splashRadius: 74,
@@ -347,8 +386,12 @@ class AstroFrogStrategy implements BrawlerWeaponStrategy {
   }
 
   fireSuper(ctx: WeaponActionContext): void {
+    const baseScale = Math.max(
+      0.35,
+      Math.min(1, Number.isFinite(ctx.aimRangeRatio) ? ctx.aimRangeRatio : 1),
+    );
     ctx.spawnProjectile(
-      makeLobbedProjectile(ctx, -0.22, 0.9, {
+      makeLobbedProjectile(ctx, -0.22, ctx.config.attackRange * 0.9 * baseScale, {
         damage: 920,
         radius: 16,
         splashRadius: 88,
@@ -356,7 +399,7 @@ class AstroFrogStrategy implements BrawlerWeaponStrategy {
       }),
     );
     ctx.spawnProjectile(
-      makeLobbedProjectile(ctx, 0, 1.0, {
+      makeLobbedProjectile(ctx, 0, ctx.config.attackRange * 1.0 * baseScale, {
         damage: 1050,
         radius: 18,
         splashRadius: 96,
@@ -365,7 +408,7 @@ class AstroFrogStrategy implements BrawlerWeaponStrategy {
       }),
     );
     ctx.spawnProjectile(
-      makeLobbedProjectile(ctx, 0.22, 0.9, {
+      makeLobbedProjectile(ctx, 0.22, ctx.config.attackRange * 0.9 * baseScale, {
         damage: 920,
         radius: 16,
         splashRadius: 88,

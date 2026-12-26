@@ -1,4 +1,6 @@
 import {
+  AmmoReloadMode,
+  type AmmoReloadModeValue,
   BrawlerStateFlags,
   InputFlags,
   MatchEventType,
@@ -33,9 +35,11 @@ import {
 import {
   type BrawlerConfig,
   type BrawlerId,
+  MAGAZINE_IDLE_RELOAD_DELAY_SEC,
   type ProjectileSpawnSpec,
   getBrawlerConfig,
   getBrawlerStrategy,
+  getMagazineReloadDuration,
 } from '../domain/brawlers.js';
 import { ObjectPool } from '../engine/ObjectPool.js';
 import { QuadTree, type SpatialItem } from '../engine/QuadTree.js';
@@ -69,6 +73,10 @@ export interface ParticipantSpec {
   readonly nickname: string;
 }
 
+export type AmmoReloadState =
+  | { readonly kind: 'ready' }
+  | { readonly kind: 'reloading'; elapsedSec: number; readonly durationSec: number };
+
 export interface BrawlerEntity {
   slot: number;
   brawlerId: BrawlerId;
@@ -79,9 +87,12 @@ export interface BrawlerEntity {
   x: number;
   y: number;
   aimAngle: number;
+  aimRangeRatio: number;
   hp: number;
   maxHp: number;
   ammo: number;
+  reloadState: AmmoReloadState;
+  timeSinceLastFireSec: number;
   superCharge: number;
   powerCubes: number;
   kills: number;
@@ -107,6 +118,7 @@ export interface PlayerInputState {
   moveX: number;
   moveY: number;
   aimAngle: number;
+  aimRangeRatio?: number;
   flags: number;
   inputSeq: number;
 }
@@ -163,6 +175,7 @@ interface TargetSpatialItem extends SpatialItem {
 export interface MatchSimulationOptions {
   readonly seed?: number;
   readonly arena?: ArenaData;
+  readonly ammoReloadMode?: AmmoReloadModeValue;
   readonly onEvent?: (event: MatchEventMessage) => void;
 }
 
@@ -200,6 +213,7 @@ function resetProjectile(p: PooledProjectile): void {
  */
 export class MatchSimulation {
   readonly arena: ArenaData;
+  readonly ammoReloadMode: AmmoReloadModeValue;
   readonly tiles: Uint8Array;
   readonly brawlers: BrawlerEntity[] = [];
   readonly crates: CrateEntity[] = [];
@@ -223,6 +237,7 @@ export class MatchSimulation {
 
   constructor(participants: readonly ParticipantSpec[], options: MatchSimulationOptions = {}) {
     this.arena = options.arena ?? createDefaultArena();
+    this.ammoReloadMode = options.ammoReloadMode ?? AmmoReloadMode.PER_SLOT;
     this.tiles = this.arena.tiles.slice();
     this.rng = new SeededRng(options.seed ?? 20261226);
     this.onEvent = options.onEvent;
@@ -282,9 +297,12 @@ export class MatchSimulation {
         x: spawn.x,
         y: spawn.y,
         aimAngle: Math.atan2(ARENA_CENTER_Y - spawn.y, ARENA_CENTER_X - spawn.x),
+        aimRangeRatio: 1,
         hp: cfg.maxHp,
         maxHp: cfg.maxHp,
         ammo: MAX_AMMO,
+        reloadState: { kind: 'ready' },
+        timeSinceLastFireSec: 0,
         superCharge: 0,
         powerCubes: 0,
         kills: 0,
@@ -302,7 +320,7 @@ export class MatchSimulation {
         dashDamage: 0,
         dashHitMask: 0,
         fireCooldown: 0,
-        lastInput: { moveX: 0, moveY: 0, aimAngle: 0, flags: 0, inputSeq: 0 },
+        lastInput: { moveX: 0, moveY: 0, aimAngle: 0, aimRangeRatio: 1, flags: 0, inputSeq: 0 },
         lastProcessedInputSeq: 0,
       });
     }
@@ -367,10 +385,16 @@ export class MatchSimulation {
   submitInput(slot: number, input: PlayerInputState): void {
     const b = this.findBrawler(slot);
     if (!b || !b.alive) return;
+    const rawRangeRatio = input.aimRangeRatio;
+    const aimRangeRatio =
+      rawRangeRatio !== undefined && Number.isFinite(rawRangeRatio)
+        ? Math.max(0, Math.min(1, rawRangeRatio))
+        : 1;
     b.lastInput = {
       moveX: Math.max(-1, Math.min(1, input.moveX)),
       moveY: Math.max(-1, Math.min(1, input.moveY)),
       aimAngle: input.aimAngle,
+      aimRangeRatio,
       flags: input.flags,
       inputSeq: input.inputSeq,
     };
@@ -432,6 +456,14 @@ export class MatchSimulation {
       if (b.hitFlashTimer > 0) flags |= BrawlerStateFlags.HIT_FLASH;
       if (b.revealTimer > 0) flags |= BrawlerStateFlags.REVEALED;
 
+      const reloadProgress =
+        b.reloadState.kind === 'reloading'
+          ? Math.max(
+              1 / 255,
+              Math.min(1, b.reloadState.elapsedSec / Math.max(0.05, b.reloadState.durationSec)),
+            )
+          : 0;
+
       brawlers.push({
         slot: b.slot,
         brawlerId: b.brawlerId,
@@ -441,6 +473,7 @@ export class MatchSimulation {
         hp: Math.max(0, Math.round(b.hp)),
         maxHp: Math.round(b.maxHp),
         ammo: b.ammo,
+        reloadProgress,
         superCharge: b.superCharge,
         powerCubes: b.powerCubes,
         flags,
@@ -597,8 +630,22 @@ export class MatchSimulation {
         b.hp = Math.min(b.maxHp, b.hp + b.maxHp * REGEN_FRACTION_PER_SEC * dt);
       }
 
-      if (b.ammo < MAX_AMMO) {
-        b.ammo = Math.min(MAX_AMMO, b.ammo + dt / b.config.reloadSec);
+      if (this.ammoReloadMode === AmmoReloadMode.PER_SLOT) {
+        if (b.ammo < MAX_AMMO) {
+          b.ammo = Math.min(MAX_AMMO, b.ammo + dt / b.config.reloadSec);
+        }
+      } else if (b.reloadState.kind === 'reloading') {
+        if ((b.lastInput.flags & InputFlags.FIRE) !== 0 && b.ammo >= 1 && b.fireCooldown <= 0) {
+          b.reloadState = { kind: 'ready' };
+        } else {
+          b.reloadState.elapsedSec += dt;
+          if (b.reloadState.elapsedSec + 1e-9 >= b.reloadState.durationSec) {
+            b.ammo = MAX_AMMO;
+            b.reloadState = { kind: 'ready' };
+            b.timeSinceLastFireSec = 0;
+            this.emitEvent(MatchEventType.AMMO_RELOADED, b.slot, 255, b.x, b.y, MAX_AMMO);
+          }
+        }
       }
 
       // Movement: dash overrides normal steering until complete.
@@ -631,15 +678,23 @@ export class MatchSimulation {
 
       b.inBush = getTileAtWorld(this.tiles, b.x, b.y) === TileKind.BUSH;
 
-      // Resolve aim angle (auto-aim snaps to nearest visible enemy or crate).
+      // Resolve aim angle and range ratio (auto-aim snaps to nearest visible enemy or crate).
       if ((b.lastInput.flags & InputFlags.AUTO_AIM) !== 0) {
-        const autoAngle = this.findAutoAimAngle(b);
-        b.aimAngle = autoAngle ?? b.lastInput.aimAngle;
+        const autoTarget = this.findAutoAimTarget(b);
+        if (autoTarget) {
+          b.aimAngle = autoTarget.angle;
+          b.aimRangeRatio = autoTarget.rangeRatio;
+        } else {
+          b.aimAngle = b.lastInput.aimAngle;
+          b.aimRangeRatio = b.lastInput.aimRangeRatio ?? 1;
+        }
       } else {
         b.aimAngle = b.lastInput.aimAngle;
+        b.aimRangeRatio = b.lastInput.aimRangeRatio ?? 1;
       }
 
       // Handle Super & Primary fire.
+      let firedPrimary = false;
       if (
         (b.lastInput.flags & InputFlags.SUPER) !== 0 &&
         b.superCharge >= 100 &&
@@ -654,16 +709,55 @@ export class MatchSimulation {
       } else if (
         (b.lastInput.flags & InputFlags.FIRE) !== 0 &&
         b.ammo >= 1 &&
-        b.fireCooldown <= 0
+        b.fireCooldown <= 0 &&
+        b.reloadState.kind === 'ready'
       ) {
-        b.ammo -= 1;
+        firedPrimary = true;
+        if (this.ammoReloadMode === AmmoReloadMode.MAGAZINE) {
+          b.ammo = Math.max(0, Math.floor(b.ammo) - 1);
+          b.timeSinceLastFireSec = 0;
+          if (b.ammo <= 0) {
+            b.reloadState = {
+              kind: 'reloading',
+              elapsedSec: 0,
+              durationSec: getMagazineReloadDuration(b.config),
+            };
+          }
+        } else {
+          b.ammo -= 1;
+        }
         b.revealTimer = BUSH_REVEAL_DURATION_SEC;
         b.lastCombatTimer = 0;
         b.fireCooldown = 0.22;
         this.executeWeaponAction(b, false);
       }
 
-      // Clear one-shot fire/super triggers so delayed packets never double-fire a single tap.
+      if (
+        this.ammoReloadMode === AmmoReloadMode.MAGAZINE &&
+        b.reloadState.kind === 'ready' &&
+        b.ammo < MAX_AMMO
+      ) {
+        if ((b.lastInput.flags & InputFlags.RELOAD) !== 0) {
+          b.reloadState = {
+            kind: 'reloading',
+            elapsedSec: 0,
+            durationSec: getMagazineReloadDuration(b.config),
+          };
+          b.timeSinceLastFireSec = 0;
+        } else if (b.ammo > 0 && !firedPrimary) {
+          b.timeSinceLastFireSec += dt;
+          if (b.timeSinceLastFireSec + 1e-9 >= MAGAZINE_IDLE_RELOAD_DELAY_SEC) {
+            b.reloadState = {
+              kind: 'reloading',
+              elapsedSec: 0,
+              durationSec: getMagazineReloadDuration(b.config),
+            };
+            b.timeSinceLastFireSec = 0;
+          }
+        }
+      }
+
+      // Clear one-shot triggers (FIRE | SUPER | AUTO_AIM | RELOAD) so delayed packets never double-trigger.
       b.lastInput.flags = 0;
     }
 
@@ -738,6 +832,7 @@ export class MatchSimulation {
       x: b.x,
       y: b.y,
       aimAngle: b.aimAngle,
+      aimRangeRatio: b.aimRangeRatio,
       damageMultiplier: dmgMult,
       spawnProjectile: (spec: ProjectileSpawnSpec): void => {
         this.spawnProjectile(spec);
@@ -1102,7 +1197,9 @@ export class MatchSimulation {
     }
   }
 
-  private findAutoAimAngle(shooter: BrawlerEntity): number | undefined {
+  private findAutoAimTarget(
+    shooter: BrawlerEntity,
+  ): { angle: number; rangeRatio: number } | undefined {
     const maxRangeSq = (shooter.config.attackRange * 1.15) ** 2;
     let bestDistSq = maxRangeSq;
     let bestAngle: number | undefined;
@@ -1120,7 +1217,13 @@ export class MatchSimulation {
       }
     }
 
-    if (bestAngle !== undefined) return bestAngle;
+    if (bestAngle !== undefined) {
+      const dist = Math.sqrt(bestDistSq);
+      return {
+        angle: bestAngle,
+        rangeRatio: Math.max(0, Math.min(1, dist / Math.max(1, shooter.config.attackRange))),
+      };
+    }
 
     for (let i = 0; i < this.crates.length; i++) {
       const crate = this.crates[i];
@@ -1133,7 +1236,14 @@ export class MatchSimulation {
         bestAngle = Math.atan2(dy, dx);
       }
     }
-    return bestAngle;
+    if (bestAngle !== undefined) {
+      const dist = Math.sqrt(bestDistSq);
+      return {
+        angle: bestAngle,
+        rangeRatio: Math.max(0, Math.min(1, dist / Math.max(1, shooter.config.attackRange))),
+      };
+    }
+    return undefined;
   }
 
   private checkMatchEnd(): void {

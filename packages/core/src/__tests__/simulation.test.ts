@@ -1,18 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import { InputFlags } from '@pawbrawl/protocol';
+import {
+  AmmoReloadMode,
+  InputFlags,
+  MatchEventType,
+  type MatchEventMessage,
+} from '@pawbrawl/protocol';
 import {
   ARENA_CENTER_X,
   ARENA_CENTER_Y,
   BRAWLER_CONFIGS,
   BotController,
+  MAGAZINE_IDLE_RELOAD_DELAY_SEC,
   MATCH_DURATION_SEC,
+  MAX_AMMO,
   MatchSimulation,
   POISON_START_SEC,
   POWER_CUBE_HP_BONUS,
   SIM_DT,
   TILE_SIZE,
   TileKind,
+  getBrawlerConfig,
+  getMagazineReloadDuration,
   getTileAtWorld,
+  resolveLobbedDistance,
   tileIndex,
 } from '../index.js';
 
@@ -210,5 +220,216 @@ describe('@pawbrawl/core MatchSimulation', () => {
 
     // Only one shot should fire: 3 - 1 + (0.4 / 0.9) ≈ 2.44 ammo. A stuck flag would fire twice (< 2).
     expect(human.ammo).toBeGreaterThan(2);
+  });
+
+  it('throws Astro Frog bombs to variable distances respecting minRangeRatio and AUTO_AIM', () => {
+    const frogCfg = getBrawlerConfig(4);
+    expect(resolveLobbedDistance(frogCfg, 0)).toBeCloseTo(frogCfg.attackRange * 0.2, 4);
+    expect(resolveLobbedDistance(frogCfg, 1)).toBeCloseTo(frogCfg.attackRange, 4);
+
+    const runThrow = (aimRangeRatio: number): number => {
+      const sim = new MatchSimulation([
+        { slot: 0, brawlerId: 4, isBot: false, nickname: 'Frog' },
+        { slot: 1, brawlerId: 0, isBot: false, nickname: 'FarDummy' },
+      ]);
+      const frog = sim.findBrawler(0)!;
+      const dummy = sim.findBrawler(1)!;
+      frog.x = 500;
+      frog.y = 800;
+      dummy.x = 1400;
+      dummy.y = 1400;
+
+      sim.submitInput(0, {
+        moveX: 0,
+        moveY: 0,
+        aimAngle: 0,
+        aimRangeRatio,
+        flags: InputFlags.FIRE,
+        inputSeq: 1,
+      });
+      let lastX = frog.x;
+      for (let t = 0; t < 25; t++) {
+        sim.step(SIM_DT);
+        const snap = sim.toSnapshotForViewer(0, 1);
+        const proj = snap.projectiles[0];
+        if (proj) {
+          lastX = proj.x;
+        }
+      }
+      return lastX - frog.x;
+    };
+
+    const shortThrow = runThrow(0.25);
+    const clampedMinThrow = runThrow(0.05);
+    const fullThrow = runThrow(1.0);
+    expect(shortThrow).toBeLessThan(fullThrow * 0.5);
+    expect(clampedMinThrow).toBeGreaterThanOrEqual(frogCfg.attackRange * 0.16);
+    expect(fullThrow).toBeGreaterThan(frogCfg.attackRange * 0.8);
+
+    // AUTO_AIM locks onto a nearby target's distance so lobbed bomb hits close enemy.
+    const simAuto = new MatchSimulation([
+      { slot: 0, brawlerId: 4, isBot: false, nickname: 'Frog' },
+      { slot: 1, brawlerId: 1, isBot: false, nickname: 'CloseEnemy' },
+    ]);
+    const frog = simAuto.findBrawler(0)!;
+    const enemy = simAuto.findBrawler(1)!;
+    frog.x = 600;
+    frog.y = 800;
+    enemy.x = 760; // 160px away (~0.36 * 440)
+    enemy.y = 800;
+    const enemyStartHp = enemy.hp;
+
+    simAuto.submitInput(0, {
+      moveX: 0,
+      moveY: 0,
+      aimAngle: Math.PI, // pointing away; AUTO_AIM should snap to enemy
+      aimRangeRatio: 1.0,
+      flags: InputFlags.FIRE | InputFlags.AUTO_AIM,
+      inputSeq: 1,
+    });
+    for (let t = 0; t < 20; t++) {
+      simAuto.step(SIM_DT);
+    }
+    expect(enemy.hp).toBeLessThan(enemyStartHp);
+  });
+
+  it('reloads full magazine after depletion and emits AMMO_RELOADED in MAGAZINE mode', () => {
+    const events: MatchEventMessage[] = [];
+    const sim = new MatchSimulation(
+      [
+        { slot: 0, brawlerId: 0, isBot: false, nickname: 'Bunny' },
+        { slot: 1, brawlerId: 1, isBot: false, nickname: 'Dummy' },
+      ],
+      {
+        ammoReloadMode: AmmoReloadMode.MAGAZINE,
+        onEvent: (ev) => events.push(ev),
+      },
+    );
+    const bunny = sim.findBrawler(0)!;
+    const reloadDuration = getMagazineReloadDuration(bunny.config);
+
+    // Fire 3 shots spaced past fireCooldown (0.22s -> 5 ticks = 0.25s).
+    for (let shot = 1; shot <= 3; shot++) {
+      sim.submitInput(0, {
+        moveX: 0,
+        moveY: 0,
+        aimAngle: 0,
+        aimRangeRatio: 1,
+        flags: InputFlags.FIRE,
+        inputSeq: shot,
+      });
+      sim.step(SIM_DT);
+      if (shot < 3) {
+        for (let k = 0; k < 4; k++) sim.step(SIM_DT);
+      }
+    }
+
+    expect(bunny.ammo).toBe(0);
+    expect(bunny.reloadState.kind).toBe('reloading');
+    const snapStart = sim.toSnapshotForViewer(0, 3);
+    expect(snapStart.brawlers.find((b) => b.slot === 0)?.reloadProgress).toBeGreaterThan(0);
+
+    // Mid-reload: ammo stays 0 while reloadProgress rises.
+    const halfTicks = Math.floor((reloadDuration * 0.5) / SIM_DT);
+    for (let i = 0; i < halfTicks; i++) sim.step(SIM_DT);
+    expect(bunny.ammo).toBe(0);
+    expect(bunny.reloadState.kind).toBe('reloading');
+
+    // Finish reload: refills to 3 all at once and emits AMMO_RELOADED.
+    const remainingTicks = Math.ceil(reloadDuration / SIM_DT) + 2;
+    for (let i = 0; i < remainingTicks; i++) sim.step(SIM_DT);
+    expect(bunny.ammo).toBe(MAX_AMMO);
+    expect(bunny.reloadState.kind).toBe('ready');
+    expect(
+      events.some((e) => e.eventType === MatchEventType.AMMO_RELOADED && e.sourceSlot === 0),
+    ).toBe(true);
+  });
+
+  it('auto-reloads partial clip after idle delay in MAGAZINE mode', () => {
+    const sim = new MatchSimulation(
+      [
+        { slot: 0, brawlerId: 0, isBot: false, nickname: 'Bunny' },
+        { slot: 1, brawlerId: 1, isBot: false, nickname: 'Dummy' },
+      ],
+      { ammoReloadMode: AmmoReloadMode.MAGAZINE },
+    );
+    const bunny = sim.findBrawler(0)!;
+    const reloadDuration = getMagazineReloadDuration(bunny.config);
+
+    // Fire 1 shot -> 2 ammo remaining, not yet reloading.
+    sim.submitInput(0, {
+      moveX: 0,
+      moveY: 0,
+      aimAngle: 0,
+      aimRangeRatio: 1,
+      flags: InputFlags.FIRE,
+      inputSeq: 1,
+    });
+    sim.step(SIM_DT);
+    expect(bunny.ammo).toBe(2);
+    expect(bunny.reloadState.kind).toBe('ready');
+
+    // Idle for MAGAZINE_IDLE_RELOAD_DELAY_SEC -> begins reloading.
+    const idleTicks = Math.ceil(MAGAZINE_IDLE_RELOAD_DELAY_SEC / SIM_DT);
+    for (let i = 0; i < idleTicks; i++) sim.step(SIM_DT);
+    expect(bunny.reloadState.kind).toBe('reloading');
+
+    // Complete reload -> refills to 3.
+    const reloadTicks = Math.ceil(reloadDuration / SIM_DT) + 1;
+    for (let i = 0; i < reloadTicks; i++) sim.step(SIM_DT);
+    expect(bunny.ammo).toBe(MAX_AMMO);
+    expect(bunny.reloadState.kind).toBe('ready');
+  });
+
+  it('supports manual RELOAD and fire-to-cancel with remaining ammo in MAGAZINE mode', () => {
+    const sim = new MatchSimulation(
+      [
+        { slot: 0, brawlerId: 0, isBot: false, nickname: 'Bunny' },
+        { slot: 1, brawlerId: 1, isBot: false, nickname: 'Dummy' },
+      ],
+      { ammoReloadMode: AmmoReloadMode.MAGAZINE },
+    );
+    const bunny = sim.findBrawler(0)!;
+
+    // Fire 1 shot -> 2 ammo left.
+    sim.submitInput(0, {
+      moveX: 0,
+      moveY: 0,
+      aimAngle: 0,
+      aimRangeRatio: 1,
+      flags: InputFlags.FIRE,
+      inputSeq: 1,
+    });
+    sim.step(SIM_DT);
+    expect(bunny.ammo).toBe(2);
+
+    // Advance past fireCooldown, then press RELOAD -> starts reloading immediately.
+    for (let i = 0; i < 5; i++) sim.step(SIM_DT);
+    sim.submitInput(0, {
+      moveX: 0,
+      moveY: 0,
+      aimAngle: 0,
+      aimRangeRatio: 1,
+      flags: InputFlags.RELOAD,
+      inputSeq: 2,
+    });
+    sim.step(SIM_DT);
+    expect(bunny.reloadState.kind).toBe('reloading');
+
+    // Advance a couple ticks mid-reload, then press FIRE -> cancels reload and fires immediately!
+    sim.step(SIM_DT);
+    sim.step(SIM_DT);
+    expect(bunny.reloadState.kind).toBe('reloading');
+    sim.submitInput(0, {
+      moveX: 0,
+      moveY: 0,
+      aimAngle: 0,
+      aimRangeRatio: 1,
+      flags: InputFlags.FIRE,
+      inputSeq: 3,
+    });
+    sim.step(SIM_DT);
+    expect(bunny.reloadState.kind).toBe('ready');
+    expect(bunny.ammo).toBe(1);
   });
 });

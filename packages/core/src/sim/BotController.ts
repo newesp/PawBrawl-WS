@@ -136,7 +136,7 @@ export class BotController {
       nearestCrateDist: Infinity,
       nearestCube: undefined,
       nearestCubeDist: Infinity,
-      output: { moveX: 0, moveY: 0, aimAngle: 0, flags: 0, inputSeq: 0 },
+      output: { moveX: 0, moveY: 0, aimAngle: 0, aimRangeRatio: 1, flags: 0, inputSeq: 0 },
     };
     pickRandomSafePoint(this.ctx);
 
@@ -198,6 +198,10 @@ export class BotController {
               ctx.nearestCrate.x - ctx.self.x,
             );
             ctx.output.aimAngle = angle;
+            ctx.output.aimRangeRatio = Math.max(
+              0,
+              Math.min(1, ctx.nearestCrateDist / Math.max(1, ctx.self.config.attackRange)),
+            );
             if (ctx.nearestCrateDist > ctx.self.config.attackRange * 0.65) {
               const steer = steerWithObstacleAvoidance(ctx, angle, 1);
               ctx.output.moveX = steer.moveX;
@@ -223,6 +227,10 @@ export class BotController {
             const aim = Math.atan2(enemy.y - ctx.self.y, enemy.x - ctx.self.x);
             // Small deterministic jitter so bots feel fair rather than aimbots.
             ctx.output.aimAngle = aim + ctx.rng.range(-0.1, 0.1);
+            ctx.output.aimRangeRatio = Math.max(
+              0,
+              Math.min(1, ctx.nearestEnemyDist / Math.max(1, ctx.self.config.attackRange)),
+            );
 
             const idealRange = ctx.self.config.attackRange * 0.65;
             let moveAngle = aim;
@@ -285,6 +293,7 @@ export class BotController {
   update(dt: number): PlayerInputState {
     this.ctx.output.moveX = 0;
     this.ctx.output.moveY = 0;
+    this.ctx.output.aimRangeRatio = 1;
     this.ctx.output.flags = 0;
     if (!this.ctx.self.alive) {
       return this.ctx.output;
