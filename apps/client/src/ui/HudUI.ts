@@ -20,6 +20,11 @@ export interface HudCallbacks {
   onLeaveMatch(): void;
 }
 
+interface ControlHint {
+  readonly keys: string;
+  readonly action: string;
+}
+
 export class HudUI {
   readonly element: HTMLDivElement;
 
@@ -35,8 +40,11 @@ export class HudUI {
   private readonly ammoStatusEl: HTMLDivElement;
   private readonly ammoFills: HTMLDivElement[] = [];
   private readonly superGauge: HTMLDivElement;
+  private readonly superKeyHint: HTMLDivElement;
   private readonly spectateBar: HTMLDivElement;
   private readonly toastEl: HTMLDivElement;
+  private readonly controlsPanel: HTMLDivElement;
+  private readonly helpBtn: HTMLButtonElement;
   private readonly debugPanel: HTMLDivElement;
   private readonly debugBtn: HTMLButtonElement;
   private readonly muteBtn: HTMLButtonElement;
@@ -45,6 +53,7 @@ export class HudUI {
 
   private ammoReloadMode: AmmoReloadModeValue = AmmoReloadMode.PER_SLOT;
   private reloadFlashTimer: number | null = null;
+  private helpOpen = false;
   private debugOpen = false;
   private toastTimer: number | null = null;
   private lastDebugRenderMs = 0;
@@ -95,6 +104,9 @@ export class HudUI {
       const visible = callbacks.onToggleJoystick();
       this.joyBtn.classList.toggle('is-active', visible);
       this.element.classList.toggle('has-joysticks', visible);
+      if (this.helpOpen) {
+        this.renderControlsPanel();
+      }
     });
 
     if (fullscreenSupported) {
@@ -111,6 +123,17 @@ export class HudUI {
       this.fsBtn = null;
     }
 
+    this.helpBtn = document.createElement('button');
+    this.helpBtn.type = 'button';
+    this.helpBtn.className = 'hud-icon-btn';
+    this.helpBtn.textContent = '?';
+    this.helpBtn.title = '操作說明';
+    this.helpBtn.setAttribute('aria-label', '操作說明');
+    this.helpBtn.setAttribute('aria-expanded', 'false');
+    this.helpBtn.addEventListener('click', () => {
+      this.setHelpOpen(!this.helpOpen);
+    });
+
     this.debugBtn = document.createElement('button');
     this.debugBtn.type = 'button';
     this.debugBtn.className = 'hud-icon-btn';
@@ -118,6 +141,9 @@ export class HudUI {
     this.debugBtn.title = 'Network Debug HUD';
     this.debugBtn.addEventListener('click', () => {
       this.debugOpen = !this.debugOpen;
+      if (this.debugOpen && this.helpOpen) {
+        this.setHelpOpen(false);
+      }
       this.debugBtn.classList.toggle('is-active', this.debugOpen);
       this.debugPanel.classList.toggle('hidden', !this.debugOpen);
     });
@@ -134,7 +160,7 @@ export class HudUI {
     if (this.fsBtn) {
       controls.append(this.fsBtn);
     }
-    controls.append(this.debugBtn, leaveBtn);
+    controls.append(this.helpBtn, this.debugBtn, leaveBtn);
 
     this.minimap = document.createElement('canvas');
     this.minimap.className = 'minimap-canvas';
@@ -171,10 +197,19 @@ export class HudUI {
     }
     ammoWrap.append(this.ammoStatusEl, this.ammoPipsEl);
 
+    const superWrap = document.createElement('div');
+    superWrap.className = 'super-wrap';
+
     this.superGauge = document.createElement('div');
     this.superGauge.className = 'super-gauge';
     this.superGauge.textContent = '0%';
-    bottomCenter.append(ammoWrap, this.superGauge);
+
+    this.superKeyHint = document.createElement('div');
+    this.superKeyHint.className = 'super-key-hint';
+    this.superKeyHint.textContent = 'Q / 右鍵';
+
+    superWrap.append(this.superGauge, this.superKeyHint);
+    bottomCenter.append(ammoWrap, superWrap);
 
     // Spectator bar
     this.spectateBar = document.createElement('div');
@@ -193,6 +228,11 @@ export class HudUI {
     this.toastEl = document.createElement('div');
     this.toastEl.className = 'toast-banner hidden';
 
+    // Controls Help Card
+    this.controlsPanel = document.createElement('div');
+    this.controlsPanel.className = 'controls-hud hidden';
+    this.renderControlsPanel();
+
     // Network Debug HUD
     this.debugPanel = document.createElement('div');
     this.debugPanel.className = 'debug-hud hidden';
@@ -203,8 +243,79 @@ export class HudUI {
       bottomCenter,
       this.spectateBar,
       this.toastEl,
+      this.controlsPanel,
       this.debugPanel,
     );
+  }
+
+  private setHelpOpen(open: boolean): void {
+    this.helpOpen = open;
+    if (open && this.debugOpen) {
+      this.debugOpen = false;
+      this.debugBtn.classList.remove('is-active');
+      this.debugPanel.classList.add('hidden');
+    }
+    this.helpBtn.classList.toggle('is-active', open);
+    this.helpBtn.setAttribute('aria-expanded', String(open));
+    this.controlsPanel.classList.toggle('hidden', !open);
+    if (open) {
+      this.renderControlsPanel();
+    }
+  }
+
+  private isTouchControls(): boolean {
+    return this.element.classList.contains('has-joysticks');
+  }
+
+  private renderControlsPanel(): void {
+    const isTouch = this.isTouchControls();
+    const isMagazine = this.ammoReloadMode === AmmoReloadMode.MAGAZINE;
+    const hints: ControlHint[] = isTouch
+      ? [
+          { keys: '左搖桿', action: '移動' },
+          { keys: '右搖桿', action: '短點自動瞄準／拖曳瞄準與控距' },
+          { keys: 'SUPER 按鈕', action: '施放 Super（滿 100%）' },
+          ...(isMagazine
+            ? [{ keys: '自動換彈', action: `打空或停火 1.5s 補滿 ${MAX_AMMO} 發` }]
+            : []),
+        ]
+      : [
+          { keys: 'WASD / 方向鍵', action: '移動' },
+          { keys: '滑鼠移動', action: '瞄準（投擲角可依距離控落點）' },
+          { keys: '左鍵 / Space', action: '普通攻擊' },
+          { keys: 'Q / E / 右鍵', action: '施放 Super（滿 100%）' },
+          ...(isMagazine ? [{ keys: 'R', action: '手動整匣換彈（停火 1.5s 自動）' }] : []),
+        ];
+
+    this.controlsPanel.innerHTML = '';
+
+    const header = document.createElement('div');
+    header.className = 'controls-title';
+    const title = document.createElement('span');
+    title.textContent = isTouch ? '觸控操作說明' : '鍵盤／滑鼠操作說明';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'controls-close-btn';
+    closeBtn.textContent = '×';
+    closeBtn.setAttribute('aria-label', '關閉操作說明');
+    closeBtn.addEventListener('click', () => {
+      this.setHelpOpen(false);
+    });
+    header.append(title, closeBtn);
+
+    const list = document.createElement('ul');
+    list.className = 'controls-list';
+    for (const hint of hints) {
+      const li = document.createElement('li');
+      const kbd = document.createElement('kbd');
+      kbd.textContent = hint.keys;
+      const desc = document.createElement('span');
+      desc.textContent = hint.action;
+      li.append(kbd, desc);
+      list.appendChild(li);
+    }
+
+    this.controlsPanel.append(header, list);
   }
 
   setModeLabel(label: string): void {
@@ -217,6 +328,9 @@ export class HudUI {
       this.ammoPipsEl.classList.remove('is-reloading');
       this.ammoStatusEl.classList.add('hidden');
       this.ammoStatusEl.classList.remove('is-reloading');
+    }
+    if (this.helpOpen) {
+      this.renderControlsPanel();
     }
   }
 
@@ -280,7 +394,7 @@ export class HudUI {
       } else if (
         this.ammoReloadMode === AmmoReloadMode.MAGAZINE &&
         self.ammo < MAX_AMMO &&
-        !this.element.classList.contains('has-joysticks')
+        !this.isTouchControls()
       ) {
         this.ammoStatusEl.textContent = 'R 換彈';
         this.ammoStatusEl.classList.remove('hidden', 'is-reloading');
@@ -291,6 +405,7 @@ export class HudUI {
 
       const ready = self.superCharge >= 100;
       this.superGauge.classList.toggle('is-ready', ready);
+      this.superKeyHint.classList.toggle('is-ready', ready);
       this.superGauge.textContent = ready ? 'SUPER' : `${Math.round(self.superCharge)}%`;
     } else {
       this.ammoPipsEl.classList.remove('is-reloading');
@@ -301,6 +416,7 @@ export class HudUI {
         if (fill) fill.style.width = '0%';
       }
       this.superGauge.classList.remove('is-ready');
+      this.superKeyHint.classList.remove('is-ready');
       this.superGauge.textContent = '0%';
     }
 
@@ -497,6 +613,7 @@ export class HudUI {
   }
 
   hide(): void {
+    this.setHelpOpen(false);
     this.element.classList.add('hidden');
   }
 }
