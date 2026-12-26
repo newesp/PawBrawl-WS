@@ -1,0 +1,333 @@
+import { BRAWLER_CONFIGS, type BrawlerId, getBrawlerConfig } from '@pawbrawl/core';
+import type { RoomStateMessage } from '@pawbrawl/protocol';
+
+export interface LobbyCallbacks {
+  onSelectBrawler(id: BrawlerId): void;
+  onQuickPlay(nickname: string): void;
+  onCreatePrivateRoom(nickname: string): void;
+  onJoinPrivateRoom(roomCode: string, nickname: string): void;
+  onOfflinePractice(nickname: string): void;
+  onStartPrivateMatch(): void;
+  onLeaveWaitingRoom(): void;
+}
+
+const NICKNAME_KEY = 'pawbrawl.nickname';
+
+export class LobbyUI {
+  readonly element: HTMLDivElement;
+
+  private readonly callbacks: LobbyCallbacks;
+  private readonly serverPill: HTMLDivElement;
+  private readonly serverText: HTMLSpanElement;
+  private readonly mainGrid: HTMLDivElement;
+  private readonly waitingCard: HTMLDivElement;
+  private readonly cards: HTMLButtonElement[] = [];
+  private readonly kitBox: HTMLDivElement;
+  private readonly nicknameInput: HTMLInputElement;
+  private readonly roomCodeInput: HTMLInputElement;
+  private readonly errorBox: HTMLDivElement;
+  private readonly quickPlayBtn: HTMLButtonElement;
+  private readonly createRoomBtn: HTMLButtonElement;
+  private readonly joinRoomBtn: HTMLButtonElement;
+
+  private selectedBrawler: BrawlerId = 0;
+
+  constructor(callbacks: LobbyCallbacks, initialRoomCode = '') {
+    this.callbacks = callbacks;
+    this.element = document.createElement('div');
+    this.element.className = 'lobby-overlay';
+
+    // Header
+    const header = document.createElement('header');
+    header.className = 'lobby-header';
+    const title = document.createElement('h1');
+    title.className = 'brand-title';
+    title.innerHTML = 'PawBrawl<span>-WS</span>';
+
+    this.serverPill = document.createElement('div');
+    this.serverPill.className = 'server-pill';
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    this.serverText = document.createElement('span');
+    this.serverText.textContent = '伺服器連線檢測中...';
+    this.serverPill.append(dot, this.serverText);
+    header.append(title, this.serverPill);
+
+    // Main lobby grid
+    this.mainGrid = document.createElement('div');
+    this.mainGrid.className = 'lobby-main';
+
+    const grid = document.createElement('div');
+    grid.className = 'brawler-grid';
+
+    for (const cfg of BRAWLER_CONFIGS) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'brawler-card';
+      card.style.setProperty('--brawler-color', cfg.primaryHex);
+      card.innerHTML = `
+        <div class="brawler-portrait" style="background-position: -${cfg.id * 96}px 0;"></div>
+        <div class="brawler-name">${cfg.displayName}</div>
+        <div class="brawler-role">${cfg.roleLabel}</div>
+        <div class="stat-rows">
+          <div class="stat-row"><span class="stat-label">火力</span><div class="stat-bar"><div class="stat-fill" style="width:${cfg.statBars.offense * 20}%"></div></div></div>
+          <div class="stat-row"><span class="stat-label">生命</span><div class="stat-bar"><div class="stat-fill" style="width:${cfg.statBars.health * 20}%"></div></div></div>
+          <div class="stat-row"><span class="stat-label">機動</span><div class="stat-bar"><div class="stat-fill" style="width:${cfg.statBars.mobility * 20}%"></div></div></div>
+        </div>
+      `;
+      card.addEventListener('click', () => {
+        this.setSelectedBrawler(cfg.id);
+        this.callbacks.onSelectBrawler(cfg.id);
+      });
+      this.cards.push(card);
+      grid.appendChild(card);
+    }
+
+    // Right control panel
+    const panel = document.createElement('aside');
+    panel.className = 'control-panel';
+
+    this.kitBox = document.createElement('div');
+    this.kitBox.className = 'selected-kit';
+
+    const nickLabel = document.createElement('label');
+    nickLabel.className = 'field-label';
+    nickLabel.textContent = '玩家暱稱';
+    this.nicknameInput = document.createElement('input');
+    this.nicknameInput.className = 'text-input';
+    this.nicknameInput.maxLength = 16;
+    this.nicknameInput.placeholder = '輸入暱稱';
+    this.nicknameInput.value = localStorage.getItem(NICKNAME_KEY) || 'Leo';
+    this.nicknameInput.addEventListener('change', () => {
+      localStorage.setItem(NICKNAME_KEY, this.getNickname());
+    });
+
+    this.quickPlayBtn = document.createElement('button');
+    this.quickPlayBtn.type = 'button';
+    this.quickPlayBtn.className = 'btn-primary';
+    this.quickPlayBtn.textContent = '⚡ 快速對戰 (Online)';
+    this.quickPlayBtn.addEventListener('click', () => {
+      this.persistNickname();
+      this.callbacks.onQuickPlay(this.getNickname());
+    });
+
+    this.createRoomBtn = document.createElement('button');
+    this.createRoomBtn.type = 'button';
+    this.createRoomBtn.className = 'btn-secondary';
+    this.createRoomBtn.textContent = '🏠 建立私人房間';
+    this.createRoomBtn.addEventListener('click', () => {
+      this.persistNickname();
+      this.callbacks.onCreatePrivateRoom(this.getNickname());
+    });
+
+    const roomRow = document.createElement('div');
+    roomRow.className = 'room-row';
+    this.roomCodeInput = document.createElement('input');
+    this.roomCodeInput.className = 'text-input';
+    this.roomCodeInput.maxLength = 4;
+    this.roomCodeInput.placeholder = '4碼房號';
+    this.roomCodeInput.value = initialRoomCode.toUpperCase();
+
+    this.joinRoomBtn = document.createElement('button');
+    this.joinRoomBtn.type = 'button';
+    this.joinRoomBtn.className = 'btn-outline';
+    this.joinRoomBtn.textContent = '加入';
+    this.joinRoomBtn.addEventListener('click', () => {
+      const code = this.roomCodeInput.value.trim().toUpperCase();
+      if (code.length !== 4) {
+        this.showError('請輸入 4 碼房號');
+        return;
+      }
+      this.persistNickname();
+      this.callbacks.onJoinPrivateRoom(code, this.getNickname());
+    });
+    roomRow.append(this.roomCodeInput, this.joinRoomBtn);
+
+    const offlineBtn = document.createElement('button');
+    offlineBtn.type = 'button';
+    offlineBtn.className = 'btn-outline';
+    offlineBtn.textContent = '🤖 離線練習 (Instant Bot)';
+    offlineBtn.addEventListener('click', () => {
+      this.persistNickname();
+      this.callbacks.onOfflinePractice(this.getNickname());
+    });
+
+    this.errorBox = document.createElement('div');
+    this.errorBox.className = 'lobby-error hidden';
+
+    panel.append(
+      this.kitBox,
+      nickLabel,
+      this.nicknameInput,
+      this.quickPlayBtn,
+      this.createRoomBtn,
+      roomRow,
+      offlineBtn,
+      this.errorBox,
+    );
+
+    this.mainGrid.append(grid, panel);
+
+    // Waiting Room Card
+    this.waitingCard = document.createElement('div');
+    this.waitingCard.className = 'waiting-room-card hidden';
+
+    this.element.append(header, this.mainGrid, this.waitingCard);
+    this.setSelectedBrawler(0);
+  }
+
+  getSelectedBrawler(): BrawlerId {
+    return this.selectedBrawler;
+  }
+
+  setSelectedBrawler(id: BrawlerId): void {
+    this.selectedBrawler = id;
+    this.cards.forEach((c, idx) => {
+      c.classList.toggle('is-selected', idx === id);
+    });
+    const cfg = getBrawlerConfig(id);
+    this.kitBox.style.setProperty('--brawler-color', cfg.primaryHex);
+    this.kitBox.innerHTML = `
+      <div><strong>${cfg.displayName}</strong>｜HP ${cfg.maxHp}</div>
+      <div>普攻：${cfg.attackSummary}</div>
+      <div>必殺：${cfg.superSummary}</div>
+    `;
+  }
+
+  setServerStatus(status: 'online' | 'offline' | 'checking', detail = ''): void {
+    this.serverPill.classList.remove('is-online', 'is-offline');
+    if (status === 'online') {
+      this.serverPill.classList.add('is-online');
+      this.serverText.textContent = detail || '伺服器在線';
+      this.quickPlayBtn.disabled = false;
+      this.createRoomBtn.disabled = false;
+      this.joinRoomBtn.disabled = false;
+    } else if (status === 'offline') {
+      this.serverPill.classList.add('is-offline');
+      this.serverText.textContent = detail || '伺服器未就緒（可先離線練習）';
+      this.quickPlayBtn.disabled = false;
+      this.createRoomBtn.disabled = false;
+      this.joinRoomBtn.disabled = false;
+    } else {
+      this.serverText.textContent = '伺服器連線檢測中...';
+    }
+  }
+
+  showError(message: string): void {
+    this.errorBox.textContent = message;
+    this.errorBox.classList.remove('hidden');
+  }
+
+  clearError(): void {
+    this.errorBox.textContent = '';
+    this.errorBox.classList.add('hidden');
+  }
+
+  showWaitingRoom(state: RoomStateMessage, localSlot: number): void {
+    this.mainGrid.classList.add('hidden');
+    this.waitingCard.classList.remove('hidden');
+    const isHost = state.hostSlot === localSlot;
+    const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${state.roomCode}`;
+
+    this.waitingCard.innerHTML = '';
+
+    const banner = document.createElement('div');
+    banner.className = 'room-code-banner';
+    const left = document.createElement('div');
+    left.innerHTML = `<div class="field-label">${state.isPrivate ? '私人房間代碼' : '快速對戰配對中'}</div><div class="code">${state.roomCode}</div>`;
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'btn-outline';
+    copyBtn.textContent = '複製邀請連結';
+    copyBtn.style.width = 'auto';
+    copyBtn.addEventListener('click', () => {
+      void navigator.clipboard?.writeText(inviteUrl);
+      copyBtn.textContent = '已複製!';
+      window.setTimeout(() => {
+        copyBtn.textContent = '複製邀請連結';
+      }, 1500);
+    });
+    banner.append(left, copyBtn);
+
+    const statusLine = document.createElement('div');
+    statusLine.className = 'field-label';
+    statusLine.textContent =
+      state.countdownSec > 0
+        ? `倒數 ${state.countdownSec} 秒後自動開戰（未滿 6 人將補齊 Bot）`
+        : isHost
+          ? '你是房主 (Host)，可隨時開始對戰（未滿 6 人將補齊 Bot）'
+          : '等待房主 (Host) 開始對戰...';
+
+    const list = document.createElement('ul');
+    list.className = 'member-list';
+    for (const m of state.members) {
+      const cfg = getBrawlerConfig(m.brawlerId);
+      const li = document.createElement('li');
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = `${m.nickname} (${cfg.displayName})`;
+      if (m.slot === localSlot) {
+        const you = document.createElement('span');
+        you.className = 'badge';
+        you.textContent = '你';
+        nameSpan.appendChild(you);
+      }
+      if (m.isHost) {
+        const host = document.createElement('span');
+        host.className = 'badge';
+        host.textContent = 'HOST';
+        nameSpan.appendChild(host);
+      }
+      if (m.isBot) {
+        const bot = document.createElement('span');
+        bot.className = 'badge is-bot';
+        bot.textContent = 'BOT';
+        nameSpan.appendChild(bot);
+      }
+      li.appendChild(nameSpan);
+      list.appendChild(li);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'result-actions';
+    const leaveBtn = document.createElement('button');
+    leaveBtn.type = 'button';
+    leaveBtn.className = 'btn-outline';
+    leaveBtn.textContent = '離開房間';
+    leaveBtn.addEventListener('click', () => {
+      this.callbacks.onLeaveWaitingRoom();
+    });
+
+    const startBtn = document.createElement('button');
+    startBtn.type = 'button';
+    startBtn.className = 'btn-primary';
+    startBtn.textContent = '立即開始對戰';
+    startBtn.disabled = !isHost;
+    startBtn.addEventListener('click', () => {
+      this.callbacks.onStartPrivateMatch();
+    });
+    actions.append(leaveBtn, startBtn);
+
+    this.waitingCard.append(banner, statusLine, list, actions);
+  }
+
+  showMainLobby(): void {
+    this.waitingCard.classList.add('hidden');
+    this.mainGrid.classList.remove('hidden');
+  }
+
+  show(): void {
+    this.element.classList.remove('hidden');
+  }
+
+  hide(): void {
+    this.element.classList.add('hidden');
+  }
+
+  private getNickname(): string {
+    return this.nicknameInput.value.trim() || 'Player';
+  }
+
+  private persistNickname(): void {
+    localStorage.setItem(NICKNAME_KEY, this.getNickname());
+  }
+}

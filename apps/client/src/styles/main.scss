@@ -1,0 +1,49 @@
+@use 'tokens' as *;
+@use 'lobby';
+@use 'hud';
+@use 'debug';
+@use 'joystick';
+@use 'result';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: $color-bg-deep;
+  color: $color-text-primary;
+  font-family: $font-body;
+  user-select: none;
+}
+
+#game-stage {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+
+  canvas {
+    display: block;
+    width: 100% !important;
+    height: 100% !important;
+  }
+}
+
+#ui-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.hidden {
+  display: none !important;
+}

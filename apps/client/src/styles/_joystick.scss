@@ -1,0 +1,70 @@
+@use 'tokens' as *;
+
+.joystick-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+}
+
+.joystick-zone {
+  position: absolute;
+  bottom: 24px;
+  width: 140px;
+  height: 140px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.38);
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  pointer-events: auto;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  &.is-move {
+    left: 24px;
+  }
+
+  &.is-aim {
+    right: 24px;
+    border-color: rgba(239, 68, 68, 0.55);
+  }
+}
+
+.joystick-knob {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #f8fafc, #94a3b8);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  transform: translate(0, 0);
+
+  .is-aim & {
+    background: radial-gradient(circle at 35% 30%, #fca5a5, #ef4444);
+  }
+}
+
+.super-touch-btn {
+  position: absolute;
+  right: 176px;
+  bottom: 34px;
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.5);
+  background: rgba(100, 116, 139, 0.5);
+  color: #fff;
+  font-family: $font-display;
+  font-size: 12px;
+  font-weight: 700;
+  pointer-events: auto;
+  touch-action: none;
+
+  &.is-ready {
+    background: radial-gradient(circle, #fde047, #f59e0b);
+    color: #1e1b18;
+    border-color: #fff;
+    box-shadow: 0 0 20px rgba(251, 191, 36, 0.85);
+  }
+}

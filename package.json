@@ -1,0 +1,53 @@
+{
+  "name": "pawbrawl-ws",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.14.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev:server": "pnpm --filter @pawbrawl/server dev",
+    "dev:client": "pnpm --filter @pawbrawl/client dev",
+    "build": "pnpm --filter @pawbrawl/protocol build && pnpm --filter @pawbrawl/core build && pnpm --filter @pawbrawl/server build && pnpm --filter @pawbrawl/client build",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "pnpm -r typecheck",
+    "lint:ts": "eslint .",
+    "lint:style": "stylelint \"apps/client/src/**/*.scss\"",
+    "lint": "pnpm lint:ts && pnpm lint:style",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "assets:pack": "node scripts/pack-atlas.mjs",
+    "prepare": "husky"
+  },
+  "lint-staged": {
+    "*.{ts,tsx,mjs,js}": [
+      "eslint --fix",
+      "prettier --write"
+    ],
+    "*.scss": [
+      "stylelint --fix",
+      "prettier --write"
+    ],
+    "*.{json,md,yml,yaml}": [
+      "prettier --write"
+    ]
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.21.0",
+    "eslint": "^9.21.0",
+    "eslint-config-prettier": "^10.0.2",
+    "husky": "^9.1.7",
+    "lint-staged": "^15.4.3",
+    "prettier": "^3.5.2",
+    "sharp": "^0.33.5",
+    "stylelint": "^16.15.0",
+    "stylelint-config-standard-scss": "^14.0.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.25.0",
+    "vitest": "^3.0.7"
+  }
+}

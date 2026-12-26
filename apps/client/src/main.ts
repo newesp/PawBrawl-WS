@@ -1,0 +1,261 @@
+import './styles/main.scss';
+import { MessageType, RoomPhase, type MatchRankingEntry } from '@pawbrawl/protocol';
+import { getClientEndpoints } from './env.js';
+import { AssetManager } from './engine/AssetManager.js';
+import { InputManager } from './engine/InputManager.js';
+import { SynthAudioManager } from './engine/SynthAudioManager.js';
+import { OfflineMatchSession } from './game/OfflineMatchSession.js';
+import { OnlineMatchSession } from './game/OnlineMatchSession.js';
+import { ApiClient } from './net/ApiClient.js';
+import { GameSocketClient } from './net/GameSocketClient.js';
+import { ArenaRenderer } from './render/ArenaRenderer.js';
+import { HudUI } from './ui/HudUI.js';
+import { LobbyUI } from './ui/LobbyUI.js';
+import { ResultUI } from './ui/ResultUI.js';
+
+async function bootstrap(): Promise<void> {
+  const stageEl = document.getElementById('game-stage');
+  const uiRoot = document.getElementById('ui-root');
+  if (!stageEl || !uiRoot) {
+    throw new Error('Missing #game-stage or #ui-root mount nodes.');
+  }
+
+  const endpoints = getClientEndpoints();
+  const api = new ApiClient(endpoints.apiUrl);
+  const assets = new AssetManager();
+  const audio = new SynthAudioManager();
+  const renderer = new ArenaRenderer(stageEl, assets);
+  const input = new InputManager(stageEl);
+
+  await Promise.all([renderer.init(), assets.load()]);
+
+  const urlParams = new URLSearchParams(window.location.search);
+  const initialRoomCode = (urlParams.get('room') ?? '').trim().toUpperCase();
+
+  let socket: GameSocketClient | null = null;
+  let localSlot = 0;
+  let activeRoomCode = '';
+  let lastMode: 'offline' | 'online' = 'offline';
+  let offlineSession: OfflineMatchSession | null = null;
+  let onlineSession: OnlineMatchSession | null = null;
+
+  const stopActiveSessions = (): void => {
+    offlineSession?.stop();
+    offlineSession = null;
+    onlineSession?.stop();
+    onlineSession = null;
+  };
+
+  const resultUI = new ResultUI({
+    onPlayAgain: () => {
+      resultUI.hide();
+      if (lastMode === 'offline') {
+        startOffline(lobbyUI.getSelectedBrawler(), lastNickname);
+      } else {
+        leaveOnlineAndReset();
+        void joinQuickPlay(lastNickname);
+      }
+    },
+    onBackToLobby: () => {
+      resultUI.hide();
+      leaveOnlineAndReset();
+      lobbyUI.showMainLobby();
+      lobbyUI.show();
+    },
+  });
+
+  let lastNickname = 'Leo';
+
+  const hudUI = new HudUI(
+    {
+      onToggleMute: () => audio.toggleMute(),
+      onToggleJoystick: () => {
+        const next = !input.isJoysticksVisible;
+        input.setJoysticksVisible(next);
+        return next;
+      },
+      onCycleSpectate: () => {
+        offlineSession?.cycleSpectate();
+        onlineSession?.cycleSpectate();
+      },
+      onLeaveMatch: () => {
+        stopActiveSessions();
+        leaveOnlineAndReset();
+        resultUI.hide();
+        lobbyUI.showMainLobby();
+        lobbyUI.show();
+      },
+    },
+    audio.isMuted,
+    input.isJoysticksVisible,
+  );
+
+  const lobbyUI = new LobbyUI(
+    {
+      onSelectBrawler: (id) => {
+        if (socket && socket.metrics.connected) {
+          socket.send({ type: MessageType.SELECT_BRAWLER, brawlerId: id });
+        }
+      },
+      onQuickPlay: (nickname) => {
+        audio.unlock();
+        lastNickname = nickname;
+        void joinQuickPlay(nickname);
+      },
+      onCreatePrivateRoom: (nickname) => {
+        audio.unlock();
+        lastNickname = nickname;
+        void createAndJoinPrivateRoom(nickname);
+      },
+      onJoinPrivateRoom: (roomCode, nickname) => {
+        audio.unlock();
+        lastNickname = nickname;
+        connectAndJoinRoom(roomCode, nickname);
+      },
+      onOfflinePractice: (nickname) => {
+        audio.unlock();
+        lastNickname = nickname;
+        startOffline(lobbyUI.getSelectedBrawler(), nickname);
+      },
+      onStartPrivateMatch: () => {
+        socket?.send({ type: MessageType.START_MATCH });
+      },
+      onLeaveWaitingRoom: () => {
+        leaveOnlineAndReset();
+        lobbyUI.showMainLobby();
+      },
+    },
+    initialRoomCode,
+  );
+
+  uiRoot.append(input.joystickLayer, hudUI.element, lobbyUI.element, resultUI.element);
+
+  function startOffline(
+    brawlerId: ReturnType<LobbyUI['getSelectedBrawler']>,
+    nickname: string,
+  ): void {
+    stopActiveSessions();
+    leaveOnlineAndReset();
+    lastMode = 'offline';
+    lobbyUI.hide();
+    resultUI.hide();
+    offlineSession = new OfflineMatchSession(brawlerId, nickname, renderer, input, hudUI, audio, {
+      onMatchEnd: (rankings: readonly MatchRankingEntry[], slot: number) => {
+        stopActiveSessions();
+        resultUI.show(rankings, slot);
+      },
+    });
+    offlineSession.start();
+  }
+
+  function leaveOnlineAndReset(): void {
+    if (socket) {
+      socket.send({ type: MessageType.LEAVE_ROOM });
+      socket.disconnect();
+      socket = null;
+    }
+    GameSocketClient.clearReconnectToken();
+    activeRoomCode = '';
+  }
+
+  async function joinQuickPlay(nickname: string): Promise<void> {
+    lobbyUI.clearError();
+    try {
+      const res = await api.matchmake();
+      connectAndJoinRoom(res.roomCode, nickname);
+    } catch {
+      lobbyUI.showError('無法連線配對伺服器，可直接點擊「離線練習」開始遊玩');
+    }
+  }
+
+  async function createAndJoinPrivateRoom(nickname: string): Promise<void> {
+    lobbyUI.clearError();
+    try {
+      const res = await api.createPrivateRoom();
+      connectAndJoinRoom(res.roomCode, nickname);
+    } catch {
+      lobbyUI.showError('無法建立私人房間，請確認伺服器狀態或先進行離線練習');
+    }
+  }
+
+  function connectAndJoinRoom(roomCode: string, nickname: string): void {
+    lobbyUI.clearError();
+    stopActiveSessions();
+    if (socket) {
+      socket.disconnect();
+    }
+
+    activeRoomCode = roomCode.toUpperCase();
+    const client = new GameSocketClient(endpoints.wsUrl);
+    socket = client;
+
+    client.events.on('open', () => {
+      const savedToken = GameSocketClient.getSavedReconnectToken(activeRoomCode);
+      client.send({
+        type: MessageType.JOIN_ROOM,
+        roomCode: activeRoomCode,
+        nickname,
+        brawlerId: lobbyUI.getSelectedBrawler(),
+        playerToken: savedToken,
+      });
+    });
+
+    client.events.on('message', (msg) => {
+      if (msg.type === MessageType.WELCOME) {
+        localSlot = msg.slot;
+        activeRoomCode = msg.roomCode;
+      } else if (msg.type === MessageType.ROOM_STATE) {
+        if (msg.phase === RoomPhase.WAITING || msg.phase === RoomPhase.COUNTDOWN) {
+          lobbyUI.show();
+          lobbyUI.showWaitingRoom(msg, localSlot);
+        } else if (msg.phase === RoomPhase.PLAYING && !onlineSession) {
+          lastMode = 'online';
+          lobbyUI.hide();
+          resultUI.hide();
+          onlineSession = new OnlineMatchSession(
+            client,
+            localSlot,
+            lobbyUI.getSelectedBrawler(),
+            msg.roomCode,
+            renderer,
+            input,
+            hudUI,
+            audio,
+          );
+          onlineSession.start();
+        }
+      } else if (msg.type === MessageType.MATCH_END) {
+        onlineSession?.notifyMatchEnd(msg.rankings);
+        stopActiveSessions();
+        resultUI.show(msg.rankings, localSlot);
+      } else if (msg.type === MessageType.ERROR) {
+        lobbyUI.showError(msg.message);
+      }
+    });
+
+    client.events.on('status', (st) => {
+      if (st.reconnecting) {
+        hudUI.showToast('連線中斷，正在嘗試重連...');
+      }
+    });
+
+    client.connect();
+  }
+
+  // Initial + periodic server health check (also warms up Render if asleep).
+  const refreshHealth = async (): Promise<void> => {
+    const res = await api.checkHealth();
+    if (res.ok) {
+      lobbyUI.setServerStatus('online', `在線 · ${res.rttMs} ms · ${res.data.activeRooms} 房`);
+    } else {
+      lobbyUI.setServerStatus('offline', '伺服器離線（可離線練習）');
+    }
+  };
+
+  void refreshHealth();
+  window.setInterval(() => {
+    void refreshHealth();
+  }, 15_000);
+}
+
+void bootstrap();

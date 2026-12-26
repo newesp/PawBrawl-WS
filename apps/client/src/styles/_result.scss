@@ -1,0 +1,63 @@
+@use 'tokens' as *;
+@use 'mixins' as *;
+
+.result-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: rgba(7, 17, 30, 0.72);
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.result-card {
+  width: 100%;
+  max-width: 520px;
+  padding: 24px 20px;
+  border-radius: $radius-lg;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+
+  @include glass-panel;
+}
+
+.result-title {
+  margin: 0;
+  text-align: center;
+  font-family: $font-display;
+  font-size: 32px;
+  color: $color-accent-gold;
+}
+
+.result-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+
+  th,
+  td {
+    padding: 8px 6px;
+    text-align: center;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  }
+
+  th {
+    color: $color-text-muted;
+    font-size: 11px;
+    text-transform: uppercase;
+  }
+
+  tr.is-self {
+    background: rgba(251, 191, 36, 0.16);
+    font-weight: 700;
+  }
+}
+
+.result-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}

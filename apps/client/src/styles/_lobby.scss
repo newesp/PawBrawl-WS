@@ -1,0 +1,347 @@
+@use 'tokens' as *;
+@use 'mixins' as *;
+
+.lobby-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  overflow-y: auto;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 20px 16px 32px;
+  background:
+    radial-gradient(circle at 20% 15%, rgba(20, 184, 166, 0.22), transparent 42%),
+    radial-gradient(circle at 85% 20%, rgba(251, 191, 36, 0.18), transparent 40%),
+    linear-gradient(160deg, #0b1929 0%, #102a43 52%, #0d2238 100%);
+}
+
+.lobby-header {
+  width: 100%;
+  max-width: 1040px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.brand-title {
+  margin: 0;
+  font-family: $font-display;
+  font-size: clamp(28px, 5vw, 42px);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: $color-accent-gold;
+  text-shadow: 0 4px 0 #92400e;
+
+  span {
+    color: #fff;
+  }
+}
+
+.server-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: $radius-pill;
+  font-size: 13px;
+  font-weight: 700;
+
+  @include glass-panel;
+
+  .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: $color-accent-gold;
+  }
+
+  &.is-online .dot {
+    background: $color-accent-green;
+    box-shadow: 0 0 8px $color-accent-green;
+  }
+
+  &.is-offline .dot {
+    background: $color-accent-coral;
+  }
+}
+
+.lobby-main {
+  width: 100%;
+  max-width: 1040px;
+  display: grid;
+  grid-template-columns: 1fr 310px;
+  gap: 16px;
+  align-items: start;
+
+  @media (width <= 860px) {
+    grid-template-columns: 1fr;
+  }
+}
+
+.brawler-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+
+  @media (width <= 600px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.brawler-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px 10px;
+  border-radius: $radius-md;
+  background: $color-bg-card;
+  border: 2px solid $color-border-soft;
+  cursor: pointer;
+  color: $color-text-primary;
+  text-align: center;
+  transition:
+    transform 0.12s ease,
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+
+  &:hover {
+    transform: translateY(-2px);
+    border-color: rgba(255, 255, 255, 0.35);
+  }
+
+  &.is-selected {
+    border-color: var(--brawler-color, $color-accent-gold);
+    box-shadow:
+      0 0 0 2px var(--brawler-color, $color-accent-gold),
+      0 10px 26px rgba(0, 0, 0, 0.4);
+  }
+}
+
+.brawler-portrait {
+  width: 96px;
+  height: 96px;
+  background-image: url('/assets/brawlers-atlas.png');
+  background-repeat: no-repeat;
+  background-size: 576px 96px;
+  filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.38));
+}
+
+.brawler-name {
+  margin: 6px 0 2px;
+  font-family: $font-display;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.brawler-role {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: $radius-pill;
+  background: rgba(255, 255, 255, 0.12);
+  color: $color-accent-gold;
+  margin-bottom: 6px;
+}
+
+.stat-rows {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: $color-text-muted;
+}
+
+.stat-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  .stat-label {
+    width: 28px;
+    text-align: left;
+  }
+}
+
+.stat-bar {
+  flex: 1;
+  height: 6px;
+  border-radius: $radius-pill;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+
+  .stat-fill {
+    height: 100%;
+    border-radius: inherit;
+    background: var(--brawler-color, $color-accent-teal);
+  }
+}
+
+.control-panel {
+  border-radius: $radius-lg;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+
+  @include glass-panel;
+}
+
+.selected-kit {
+  padding: 10px 12px;
+  border-radius: $radius-md;
+  background: rgba(255, 255, 255, 0.06);
+  border-left: 4px solid var(--brawler-color, $color-accent-gold);
+  font-size: 12px;
+  line-height: 1.5;
+
+  strong {
+    color: $color-accent-gold;
+  }
+}
+
+.field-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  color: $color-text-muted;
+  margin-bottom: 4px;
+}
+
+.text-input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: $radius-sm;
+  border: 1px solid $color-border-soft;
+  background: rgba(7, 17, 30, 0.8);
+  color: $color-text-primary;
+  font-family: $font-body;
+  font-size: 14px;
+  font-weight: 700;
+
+  &:focus {
+    outline: none;
+    border-color: $color-accent-teal;
+  }
+}
+
+.btn-primary {
+  width: 100%;
+  padding: 12px;
+  font-size: 16px;
+
+  @include arcade-button($color-accent-gold, $color-accent-gold-dark, #1e1b18);
+}
+
+.btn-secondary {
+  width: 100%;
+  padding: 10px;
+  font-size: 14px;
+
+  @include arcade-button($color-accent-teal, $color-accent-teal-dark, #042f2e);
+}
+
+.btn-outline {
+  width: 100%;
+  padding: 10px;
+  font-size: 14px;
+
+  @include arcade-button(#334155, #0f172a, #f8fafc);
+}
+
+.room-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+
+  .text-input {
+    text-transform: uppercase;
+    letter-spacing: 0.16em;
+    text-align: center;
+  }
+
+  .btn-outline {
+    width: auto;
+    padding: 0 14px;
+  }
+}
+
+.lobby-error {
+  padding: 8px 10px;
+  border-radius: $radius-sm;
+  background: rgba(239, 68, 68, 0.2);
+  border: 1px solid rgba(239, 68, 68, 0.5);
+  color: #fecaca;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.waiting-room-card {
+  width: 100%;
+  max-width: 560px;
+  border-radius: $radius-lg;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+
+  @include glass-panel;
+}
+
+.room-code-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: $radius-md;
+  background: rgba(255, 255, 255, 0.08);
+
+  .code {
+    font-family: $font-display;
+    font-size: 28px;
+    font-weight: 700;
+    letter-spacing: 0.2em;
+    color: $color-accent-gold;
+  }
+}
+
+.member-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+
+  li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    border-radius: $radius-sm;
+    background: rgba(7, 17, 30, 0.55);
+    font-size: 14px;
+  }
+}
+
+.badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: $radius-pill;
+  background: rgba(251, 191, 36, 0.22);
+  color: $color-accent-gold;
+  margin-left: 6px;
+
+  &.is-bot {
+    background: rgba(148, 163, 184, 0.2);
+    color: #cbd5e1;
+  }
+}

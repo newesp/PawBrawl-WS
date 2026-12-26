@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: pawbrawl-ws-server
+    runtime: node
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @pawbrawl/protocol build && pnpm --filter @pawbrawl/core build && pnpm --filter @pawbrawl/server build
+    startCommand: pnpm --filter @pawbrawl/server start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: MAX_ROOMS
+        value: '30'
+      - key: RATE_LIMIT_PER_SEC
+        value: '40'

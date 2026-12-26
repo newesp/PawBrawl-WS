@@ -1,0 +1,43 @@
+@use 'tokens' as *;
+
+@mixin glass-panel {
+  background: $color-bg-panel;
+  border: 1px solid $color-border-soft;
+  backdrop-filter: blur(12px);
+  box-shadow: $shadow-elevated;
+}
+
+@mixin arcade-button($bg, $shadow-color, $text: #0f172a) {
+  appearance: none;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  background: $bg;
+  color: $text;
+  font-family: $font-display;
+  font-weight: 700;
+  border-radius: $radius-md;
+  box-shadow:
+    $shadow-btn-3d $shadow-color,
+    inset 0 2px 0 rgba(255, 255, 255, 0.3);
+  cursor: pointer;
+  transition:
+    transform 0.08s ease,
+    filter 0.12s ease,
+    box-shadow 0.08s ease;
+
+  &:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+
+  &:active:not(:disabled) {
+    transform: translateY(3px);
+    box-shadow:
+      0 1px 0 $shadow-color,
+      inset 0 2px 0 rgba(255, 255, 255, 0.2);
+  }
+
+  &:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+    filter: grayscale(0.4);
+  }
+}
