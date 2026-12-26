@@ -57,6 +57,13 @@ export class SynthAudioManager {
     this.playTone(580, 920, 0.12, 'sine', 0.1);
   }
 
+  playReload(): void {
+    this.playTone(540, 680, 0.07, 'triangle', 0.08);
+    setTimeout(() => {
+      this.playTone(760, 1020, 0.09, 'sine', 0.09);
+    }, 65);
+  }
+
   playVictory(): void {
     const notes = [523, 659, 784, 1046];
     notes.forEach((freq, idx) => {

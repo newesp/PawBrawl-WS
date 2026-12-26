@@ -10,6 +10,7 @@ import {
   TILE_SIZE,
   TileKind,
   getBrawlerConfig,
+  resolveLobbedDistance,
   tileIndex,
 } from '@pawbrawl/core';
 import {
@@ -314,7 +315,7 @@ export class ArenaRenderer {
     snapshot: SnapshotMessage,
     tiles: Uint8Array,
     focusSlot: number,
-    aimInfo: { angle: number; aiming: boolean; localSlot: number },
+    aimInfo: { angle: number; rangeRatio: number; aiming: boolean; localSlot: number },
     frameDt: number,
   ): void {
     if (!this.app) return;
@@ -375,13 +376,80 @@ export class ArenaRenderer {
     const localBrawler = snapshot.brawlers.find((b) => b.slot === aimInfo.localSlot);
     if (localBrawler && aimInfo.aiming) {
       const cfg = getBrawlerConfig(localBrawler.brawlerId);
-      const endX = localBrawler.x + Math.cos(aimInfo.angle) * cfg.attackRange;
-      const endY = localBrawler.y + Math.sin(aimInfo.angle) * cfg.attackRange;
-      this.aimLayer
-        .moveTo(localBrawler.x, localBrawler.y)
-        .lineTo(endX, endY)
-        .stroke({ color: 0xffffff, width: 3, alpha: 0.42 });
-      this.aimLayer.circle(endX, endY, 10).stroke({ color: 0xfef08a, width: 2, alpha: 0.65 });
+      const reticle = cfg.aimReticle;
+      switch (reticle.kind) {
+        case 'lobbed': {
+          const dist = resolveLobbedDistance(cfg, aimInfo.rangeRatio);
+          const startX = localBrawler.x;
+          const startY = localBrawler.y;
+          const endX = startX + Math.cos(aimInfo.angle) * dist;
+          const endY = startY + Math.sin(aimInfo.angle) * dist;
+
+          // Ground shadow path
+          const shadowSegments = 10;
+          for (let s = 0; s < shadowSegments; s += 2) {
+            const t0 = s / shadowSegments;
+            const t1 = Math.min(1, (s + 1) / shadowSegments);
+            this.aimLayer
+              .moveTo(startX + (endX - startX) * t0, startY + (endY - startY) * t0)
+              .lineTo(startX + (endX - startX) * t1, startY + (endY - startY) * t1)
+              .stroke({ color: 0x0f172a, width: 3, alpha: 0.25 });
+          }
+
+          // Parabolic dashed arc lifted by sin(t * PI) * arcHeight
+          const arcSegments = 18;
+          for (let s = 0; s < arcSegments; s += 2) {
+            const t0 = s / arcSegments;
+            const t1 = Math.min(1, (s + 1) / arcSegments);
+            const x0 = startX + (endX - startX) * t0;
+            const y0 = startY + (endY - startY) * t0 - Math.sin(t0 * Math.PI) * reticle.arcHeight;
+            const x1 = startX + (endX - startX) * t1;
+            const y1 = startY + (endY - startY) * t1 - Math.sin(t1 * Math.PI) * reticle.arcHeight;
+            this.aimLayer
+              .moveTo(x0, y0)
+              .lineTo(x1, y1)
+              .stroke({ color: 0xfef9c3, width: 3, alpha: 0.82 });
+          }
+
+          // Exact landing AoE circle + outer ring + center crosshair
+          const tint = hexToNumber(cfg.primaryHex);
+          this.aimLayer.circle(endX, endY, reticle.splashRadius).fill({ color: tint, alpha: 0.18 });
+          this.aimLayer
+            .circle(endX, endY, reticle.splashRadius)
+            .stroke({ color: 0xfef08a, width: 2.5, alpha: 0.85 });
+          this.aimLayer
+            .moveTo(endX - 7, endY)
+            .lineTo(endX + 7, endY)
+            .moveTo(endX, endY - 7)
+            .lineTo(endX, endY + 7)
+            .stroke({ color: 0xfef08a, width: 2, alpha: 0.9 });
+          this.aimLayer.circle(endX, endY, 2.5).fill({ color: 0xffffff, alpha: 0.95 });
+          break;
+        }
+        case 'line': {
+          const endX = localBrawler.x + Math.cos(aimInfo.angle) * cfg.attackRange;
+          const endY = localBrawler.y + Math.sin(aimInfo.angle) * cfg.attackRange;
+          this.aimLayer
+            .moveTo(localBrawler.x, localBrawler.y)
+            .lineTo(endX, endY)
+            .stroke({ color: 0xffffff, width: 3, alpha: 0.42 });
+          this.aimLayer.circle(endX, endY, 10).stroke({ color: 0xfef08a, width: 2, alpha: 0.65 });
+          if (reticle.splashRadius !== undefined) {
+            const tint = hexToNumber(cfg.primaryHex);
+            this.aimLayer
+              .circle(endX, endY, reticle.splashRadius)
+              .fill({ color: tint, alpha: 0.12 });
+            this.aimLayer
+              .circle(endX, endY, reticle.splashRadius)
+              .stroke({ color: 0xfef08a, width: 1.5, alpha: 0.45 });
+          }
+          break;
+        }
+        default: {
+          const _exhaustive: never = reticle;
+          void _exhaustive;
+        }
+      }
     }
 
     // Update Brawler views (pooled map keyed by slot).

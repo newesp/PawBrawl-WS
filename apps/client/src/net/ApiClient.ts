@@ -1,4 +1,10 @@
-import type { CreateRoomResponse, HealthResponse, MatchmakeResponse } from '@pawbrawl/protocol';
+import {
+  AmmoReloadMode,
+  type AmmoReloadModeValue,
+  type CreateRoomResponse,
+  type HealthResponse,
+  type MatchmakeResponse,
+} from '@pawbrawl/protocol';
 
 export class ApiClient {
   private readonly baseUrl: string;
@@ -30,8 +36,14 @@ export class ApiClient {
     return (await res.json()) as MatchmakeResponse;
   }
 
-  async createPrivateRoom(): Promise<CreateRoomResponse> {
-    const res = await fetch(`${this.baseUrl}/api/rooms`, { method: 'POST' });
+  async createPrivateRoom(
+    ammoReloadMode: AmmoReloadModeValue = AmmoReloadMode.PER_SLOT,
+  ): Promise<CreateRoomResponse> {
+    const res = await fetch(`${this.baseUrl}/api/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ammoReloadMode }),
+    });
     if (!res.ok) {
       throw new Error(`Create room failed (${res.status})`);
     }

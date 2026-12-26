@@ -9,7 +9,7 @@ import {
   TileKind,
   tileIndex,
 } from '@pawbrawl/core';
-import type { SnapshotMessage } from '@pawbrawl/protocol';
+import { AmmoReloadMode, type AmmoReloadModeValue, type SnapshotMessage } from '@pawbrawl/protocol';
 import type { NetworkMetrics } from '../net/GameSocketClient.js';
 
 export interface HudCallbacks {
@@ -31,6 +31,8 @@ export class HudUI {
   private readonly terrainCanvas: HTMLCanvasElement;
   private readonly terrainCtx: CanvasRenderingContext2D | null;
   private lastTerrainHash = -1;
+  private readonly ammoPipsEl: HTMLDivElement;
+  private readonly ammoStatusEl: HTMLDivElement;
   private readonly ammoFills: HTMLDivElement[] = [];
   private readonly superGauge: HTMLDivElement;
   private readonly spectateBar: HTMLDivElement;
@@ -41,6 +43,8 @@ export class HudUI {
   private readonly joyBtn: HTMLButtonElement;
   private readonly fsBtn: HTMLButtonElement | null;
 
+  private ammoReloadMode: AmmoReloadModeValue = AmmoReloadMode.PER_SLOT;
+  private reloadFlashTimer: number | null = null;
   private debugOpen = false;
   private toastTimer: number | null = null;
   private lastDebugRenderMs = 0;
@@ -148,22 +152,29 @@ export class HudUI {
     // Bottom center Ammo + Super
     const bottomCenter = document.createElement('div');
     bottomCenter.className = 'hud-bottom-center';
-    const ammoPips = document.createElement('div');
-    ammoPips.className = 'ammo-pips';
+    const ammoWrap = document.createElement('div');
+    ammoWrap.className = 'ammo-wrap';
+
+    this.ammoStatusEl = document.createElement('div');
+    this.ammoStatusEl.className = 'ammo-status hidden';
+
+    this.ammoPipsEl = document.createElement('div');
+    this.ammoPipsEl.className = 'ammo-pips';
     for (let i = 0; i < MAX_AMMO; i++) {
       const pip = document.createElement('div');
       pip.className = 'ammo-pip';
       const fill = document.createElement('div');
       fill.className = 'ammo-fill';
       pip.appendChild(fill);
-      ammoPips.appendChild(pip);
+      this.ammoPipsEl.appendChild(pip);
       this.ammoFills.push(fill);
     }
+    ammoWrap.append(this.ammoStatusEl, this.ammoPipsEl);
 
     this.superGauge = document.createElement('div');
     this.superGauge.className = 'super-gauge';
     this.superGauge.textContent = '0%';
-    bottomCenter.append(ammoPips, this.superGauge);
+    bottomCenter.append(ammoWrap, this.superGauge);
 
     // Spectator bar
     this.spectateBar = document.createElement('div');
@@ -200,6 +211,26 @@ export class HudUI {
     this.modeChip.textContent = label;
   }
 
+  setAmmoReloadMode(mode: AmmoReloadModeValue): void {
+    this.ammoReloadMode = mode;
+    if (mode === AmmoReloadMode.PER_SLOT) {
+      this.ammoPipsEl.classList.remove('is-reloading');
+      this.ammoStatusEl.classList.add('hidden');
+      this.ammoStatusEl.classList.remove('is-reloading');
+    }
+  }
+
+  triggerReloadFlash(): void {
+    this.ammoPipsEl.classList.add('is-reload-flash');
+    if (this.reloadFlashTimer !== null) {
+      window.clearTimeout(this.reloadFlashTimer);
+    }
+    this.reloadFlashTimer = window.setTimeout(() => {
+      this.ammoPipsEl.classList.remove('is-reload-flash');
+      this.reloadFlashTimer = null;
+    }, 260);
+  }
+
   setFullscreenState(active: boolean): void {
     if (!this.fsBtn) return;
     this.fsBtn.classList.toggle('is-active', active);
@@ -231,12 +262,33 @@ export class HudUI {
 
     const self = snapshot.brawlers.find((b) => b.slot === localSlot);
     if (self) {
+      const isReloading = self.reloadProgress > 0;
+      this.ammoPipsEl.classList.toggle('is-reloading', isReloading);
       for (let i = 0; i < MAX_AMMO; i++) {
         const fill = this.ammoFills[i];
         if (!fill) continue;
-        const pct = Math.max(0, Math.min(1, self.ammo - i)) * 100;
+        const pct = isReloading
+          ? Math.max(0, Math.min(1, self.reloadProgress * MAX_AMMO - i)) * 100
+          : Math.max(0, Math.min(1, self.ammo - i)) * 100;
         fill.style.width = `${pct}%`;
       }
+
+      if (isReloading) {
+        this.ammoStatusEl.textContent = '換彈中...';
+        this.ammoStatusEl.classList.remove('hidden');
+        this.ammoStatusEl.classList.add('is-reloading');
+      } else if (
+        this.ammoReloadMode === AmmoReloadMode.MAGAZINE &&
+        self.ammo < MAX_AMMO &&
+        !this.element.classList.contains('has-joysticks')
+      ) {
+        this.ammoStatusEl.textContent = 'R 換彈';
+        this.ammoStatusEl.classList.remove('hidden', 'is-reloading');
+      } else {
+        this.ammoStatusEl.classList.add('hidden');
+        this.ammoStatusEl.classList.remove('is-reloading');
+      }
+
       const ready = self.superCharge >= 100;
       this.superGauge.classList.toggle('is-ready', ready);
       this.superGauge.textContent = ready ? 'SUPER' : `${Math.round(self.superCharge)}%`;

@@ -151,18 +151,23 @@ export function stepBrawlerVisualMotion(
   };
 }
 
+export interface AutoAimTarget {
+  readonly angle: number;
+  readonly rangeRatio: number;
+}
+
 /**
  * Mirrors MatchSimulation auto-aim target priority (nearest visible enemy, then crate)
  * so mobile aim previews match where AUTO_AIM shots actually fire.
  */
-export function findAutoAimTargetAngle(
+export function findAutoAimTarget(
   snapshot: SnapshotMessage,
   localSlot: number,
-): number | undefined {
+): AutoAimTarget | undefined {
   const self = snapshot.brawlers.find((b) => b.slot === localSlot);
   if (!self) return undefined;
 
-  const range = getBrawlerConfig(self.brawlerId).attackRange;
+  const range = Math.max(1, getBrawlerConfig(self.brawlerId).attackRange);
   let bestDistSq = (range * 1.15) ** 2;
   let bestAngle: number | undefined;
 
@@ -177,7 +182,12 @@ export function findAutoAimTargetAngle(
       bestAngle = Math.atan2(dy, dx);
     }
   }
-  if (bestAngle !== undefined) return bestAngle;
+  if (bestAngle !== undefined) {
+    return {
+      angle: bestAngle,
+      rangeRatio: Math.max(0, Math.min(1, Math.sqrt(bestDistSq) / range)),
+    };
+  }
 
   let crateDistSq = (range * 1.05) ** 2;
   for (let i = 0; i < snapshot.crates.length; i++) {
@@ -191,5 +201,18 @@ export function findAutoAimTargetAngle(
       bestAngle = Math.atan2(dy, dx);
     }
   }
-  return bestAngle;
+  if (bestAngle !== undefined) {
+    return {
+      angle: bestAngle,
+      rangeRatio: Math.max(0, Math.min(1, Math.sqrt(crateDistSq) / range)),
+    };
+  }
+  return undefined;
+}
+
+export function findAutoAimTargetAngle(
+  snapshot: SnapshotMessage,
+  localSlot: number,
+): number | undefined {
+  return findAutoAimTarget(snapshot, localSlot)?.angle;
 }

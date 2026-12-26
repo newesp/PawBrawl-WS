@@ -4,6 +4,7 @@ import { BrawlerStateFlags, MessageType, type SnapshotMessage } from '@pawbrawl/
 import { FixedTimestepLoop } from '../engine/FixedTimestepLoop.js';
 import {
   createBrawlerMotionState,
+  findAutoAimTarget,
   findAutoAimTargetAngle,
   lerp,
   stepBrawlerVisualMotion,
@@ -48,6 +49,7 @@ describe('@pawbrawl/client engine & netcode', () => {
           hp: 3800,
           maxHp: 3800,
           ammo: 3,
+          reloadProgress: 0,
           superCharge: 0,
           powerCubes: 0,
           flags: BrawlerStateFlags.ALIVE,
@@ -61,6 +63,7 @@ describe('@pawbrawl/client engine & netcode', () => {
           hp: 5800,
           maxHp: 5800,
           ammo: 3,
+          reloadProgress: 0,
           superCharge: 0,
           powerCubes: 0,
           flags: BrawlerStateFlags.ALIVE,
@@ -113,6 +116,7 @@ describe('@pawbrawl/client engine & netcode', () => {
           hp: 3800,
           maxHp: 3800,
           ammo: 3,
+          reloadProgress: 0,
           superCharge: 0,
           powerCubes: 0,
           flags: BrawlerStateFlags.ALIVE,
@@ -126,6 +130,7 @@ describe('@pawbrawl/client engine & netcode', () => {
           hp: 5800,
           maxHp: 5800,
           ammo: 3,
+          reloadProgress: 0,
           superCharge: 0,
           powerCubes: 0,
           flags: BrawlerStateFlags.ALIVE,
@@ -266,6 +271,7 @@ describe('@pawbrawl/client engine & netcode', () => {
           hp: 3800,
           maxHp: 3800,
           ammo: 3,
+          reloadProgress: 0,
           superCharge: 0,
           powerCubes: 0,
           flags: BrawlerStateFlags.ALIVE,
@@ -279,6 +285,7 @@ describe('@pawbrawl/client engine & netcode', () => {
           hp: 5800,
           maxHp: 5800,
           ammo: 3,
+          reloadProgress: 0,
           superCharge: 0,
           powerCubes: 0,
           flags: BrawlerStateFlags.ALIVE,
@@ -291,6 +298,11 @@ describe('@pawbrawl/client engine & netcode', () => {
 
     // Enemy is directly above (800, 650) -> -PI/2 takes priority over crate to the right.
     expect(findAutoAimTargetAngle(baseSnap, 0)).toBeCloseTo(-Math.PI / 2, 3);
+    const enemyTarget = findAutoAimTarget(baseSnap, 0);
+    expect(enemyTarget).toBeDefined();
+    expect(enemyTarget!.angle).toBeCloseTo(-Math.PI / 2, 3);
+    // Distance is 150px, Jet Bunny attackRange is 390px -> 150 / 390.
+    expect(enemyTarget!.rangeRatio).toBeCloseTo(150 / 390, 3);
 
     // Without enemies in range, locks onto crate directly to the right -> 0 rad.
     const crateOnlySnap: SnapshotMessage = {
@@ -298,5 +310,9 @@ describe('@pawbrawl/client engine & netcode', () => {
       brawlers: [baseSnap.brawlers[0]!],
     };
     expect(findAutoAimTargetAngle(crateOnlySnap, 0)).toBeCloseTo(0, 3);
+    const crateTarget = findAutoAimTarget(crateOnlySnap, 0);
+    expect(crateTarget).toBeDefined();
+    expect(crateTarget!.angle).toBeCloseTo(0, 3);
+    expect(crateTarget!.rangeRatio).toBeCloseTo(120 / 390, 3);
   });
 });

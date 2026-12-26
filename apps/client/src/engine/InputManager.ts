@@ -1,8 +1,10 @@
 import { InputFlags } from '@pawbrawl/protocol';
+import type { AutoAimTarget } from './interpolation.js';
 import { VirtualJoystick } from './VirtualJoystick.js';
 
 export interface SampledAim {
   readonly aimAngle: number;
+  readonly aimRangeRatio: number;
   readonly aiming: boolean;
 }
 
@@ -30,11 +32,14 @@ export class InputManager {
   private mouseDown = false;
   private pendingSuperFlag = false;
   private pendingSuperAutoAim = false;
+  private pendingReloadFlag = false;
   private aimStickPendingShot = false;
   private aimStickPendingAutoAim = false;
   private aimStickPendingAngle = 0;
+  private aimStickPendingRangeRatio = 1;
   private aimStickSampledWhileActive = false;
   private lastMobileAimAngle = 0;
+  private lastMobileAimRangeRatio = 1;
   private joysticksVisible: boolean;
   private matchActive = false;
   private readonly stageEl: HTMLElement;
@@ -56,12 +61,16 @@ export class InputManager {
         this.aimStickPendingShot = true;
         this.aimStickPendingAutoAim = state.magnitude <= AIM_DEADZONE;
         this.aimStickPendingAngle = state.angle;
+        this.aimStickPendingRangeRatio =
+          state.magnitude > AIM_DEADZONE ? this.resolveStickRangeRatio(state.magnitude) : 1;
       },
       onRelease: (state) => {
         if (!this.aimStickSampledWhileActive) {
           this.aimStickPendingShot = true;
           this.aimStickPendingAutoAim = state.magnitude <= AIM_DEADZONE;
           this.aimStickPendingAngle = state.angle;
+          this.aimStickPendingRangeRatio =
+            state.magnitude > AIM_DEADZONE ? this.resolveStickRangeRatio(state.magnitude) : 1;
         }
       },
     });
@@ -110,9 +119,23 @@ export class InputManager {
     this.aimStick.reset();
     this.aimStickPendingShot = false;
     this.aimStickPendingAutoAim = false;
+    this.aimStickPendingRangeRatio = 1;
     this.aimStickSampledWhileActive = false;
     this.pendingSuperFlag = false;
     this.pendingSuperAutoAim = false;
+    this.pendingReloadFlag = false;
+  }
+
+  private resolveStickRangeRatio(magnitude: number): number {
+    return Math.max(0, Math.min(1, (magnitude - AIM_DEADZONE) / (1 - AIM_DEADZONE)));
+  }
+
+  private normalizeAutoAim(autoAim?: AutoAimTarget | number): AutoAimTarget | undefined {
+    if (autoAim === undefined) return undefined;
+    if (typeof autoAim === 'number') {
+      return { angle: autoAim, rangeRatio: 1 };
+    }
+    return autoAim;
   }
 
   setSuperReady(ready: boolean): void {
@@ -124,30 +147,51 @@ export class InputManager {
     this.joystickLayer.classList.toggle('hidden', !show);
   }
 
-  sampleAim(selfScreenX: number, selfScreenY: number, autoAimAngle?: number): SampledAim {
+  sampleAim(
+    selfScreenX: number,
+    selfScreenY: number,
+    maxRangePx = 440,
+    autoAim?: AutoAimTarget | number,
+  ): SampledAim {
     if (!this.joysticksVisible) {
+      const dx = this.mouseScreenX - selfScreenX;
+      const dy = this.mouseScreenY - selfScreenY;
       return {
-        aimAngle: Math.atan2(this.mouseScreenY - selfScreenY, this.mouseScreenX - selfScreenX),
+        aimAngle: Math.atan2(dy, dx),
+        aimRangeRatio: Math.min(1, Math.hypot(dx, dy) / Math.max(1, maxRangePx)),
         aiming: true,
       };
     }
 
+    const autoAimTarget = this.normalizeAutoAim(autoAim);
     if (this.aimStick.state.active) {
-      const aimAngle =
-        this.aimStick.state.magnitude > AIM_DEADZONE
-          ? this.aimStick.state.angle
-          : (autoAimAngle ?? this.lastMobileAimAngle);
-      return { aimAngle, aiming: true };
+      if (this.aimStick.state.magnitude > AIM_DEADZONE) {
+        return {
+          aimAngle: this.aimStick.state.angle,
+          aimRangeRatio: this.resolveStickRangeRatio(this.aimStick.state.magnitude),
+          aiming: true,
+        };
+      }
+      return {
+        aimAngle: autoAimTarget?.angle ?? this.lastMobileAimAngle,
+        aimRangeRatio: autoAimTarget?.rangeRatio ?? 1,
+        aiming: true,
+      };
     }
 
     const aimAngle =
       this.moveStick.state.active && this.moveStick.state.magnitude > 0.15
         ? this.moveStick.state.angle
         : this.lastMobileAimAngle;
-    return { aimAngle, aiming: false };
+    return { aimAngle, aimRangeRatio: this.lastMobileAimRangeRatio, aiming: false };
   }
 
-  sample(selfScreenX: number, selfScreenY: number, autoAimAngle?: number): SampledInput {
+  sample(
+    selfScreenX: number,
+    selfScreenY: number,
+    maxRangePx = 440,
+    autoAim?: AutoAimTarget | number,
+  ): SampledInput {
     let moveX = 0;
     let moveY = 0;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveY -= 1;
@@ -168,7 +212,9 @@ export class InputManager {
 
     let flags = 0;
     let aimAngle = this.lastMobileAimAngle;
+    let aimRangeRatio = this.lastMobileAimRangeRatio;
     let aiming = false;
+    const autoAimTarget = this.normalizeAutoAim(autoAim);
 
     if (this.joysticksVisible) {
       if (this.aimStick.state.active) {
@@ -178,29 +224,39 @@ export class InputManager {
         aiming = true;
         if (this.aimStick.state.magnitude > AIM_DEADZONE) {
           aimAngle = this.aimStick.state.angle;
+          aimRangeRatio = this.resolveStickRangeRatio(this.aimStick.state.magnitude);
           this.lastMobileAimAngle = aimAngle;
+          this.lastMobileAimRangeRatio = aimRangeRatio;
         } else {
           flags |= InputFlags.AUTO_AIM;
-          aimAngle = autoAimAngle ?? this.lastMobileAimAngle;
+          aimAngle = autoAimTarget?.angle ?? this.lastMobileAimAngle;
+          aimRangeRatio = autoAimTarget?.rangeRatio ?? 1;
         }
       } else if (this.aimStickPendingShot) {
         this.aimStickPendingShot = false;
         flags |= InputFlags.FIRE;
         if (this.aimStickPendingAutoAim) {
           flags |= InputFlags.AUTO_AIM;
-          aimAngle = autoAimAngle ?? this.lastMobileAimAngle;
+          aimAngle = autoAimTarget?.angle ?? this.lastMobileAimAngle;
+          aimRangeRatio = autoAimTarget?.rangeRatio ?? 1;
         } else {
           aimAngle = this.aimStickPendingAngle;
+          aimRangeRatio = this.aimStickPendingRangeRatio;
           this.lastMobileAimAngle = aimAngle;
+          this.lastMobileAimRangeRatio = aimRangeRatio;
         }
       } else {
         if (this.moveStick.state.active && this.moveStick.state.magnitude > 0.15) {
           this.lastMobileAimAngle = this.moveStick.state.angle;
         }
         aimAngle = this.lastMobileAimAngle;
+        aimRangeRatio = this.lastMobileAimRangeRatio;
       }
     } else {
-      aimAngle = Math.atan2(this.mouseScreenY - selfScreenY, this.mouseScreenX - selfScreenX);
+      const dx = this.mouseScreenX - selfScreenX;
+      const dy = this.mouseScreenY - selfScreenY;
+      aimAngle = Math.atan2(dy, dx);
+      aimRangeRatio = Math.min(1, Math.hypot(dx, dy) / Math.max(1, maxRangePx));
       aiming = true;
     }
 
@@ -215,8 +271,12 @@ export class InputManager {
       this.pendingSuperFlag = false;
       this.pendingSuperAutoAim = false;
     }
+    if (this.pendingReloadFlag) {
+      flags |= InputFlags.RELOAD;
+      this.pendingReloadFlag = false;
+    }
 
-    return { moveX, moveY, aimAngle, flags, aiming };
+    return { moveX, moveY, aimAngle, aimRangeRatio, flags, aiming };
   }
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
@@ -226,6 +286,9 @@ export class InputManager {
     this.keys.add(e.code);
     if (e.code === 'KeyQ' || e.code === 'KeyE') {
       this.pendingSuperFlag = true;
+    }
+    if (this.matchActive && e.code === 'KeyR') {
+      this.pendingReloadFlag = true;
     }
     if (
       this.matchActive &&

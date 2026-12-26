@@ -233,4 +233,47 @@ describe('@pawbrawl/client InputManager', () => {
     env.win.dispatchEvent(inTextInput);
     expect(inTextInput.defaultPrevented).toBe(false);
   });
+
+  it('computes desktop aimRangeRatio from cursor distance with clamping', () => {
+    env = installDomStubs();
+    input = new InputManager(env.stageEl as unknown as HTMLElement);
+    input.setMatchActive(true);
+
+    // 220px to the right with maxRangePx = 440 -> ratio 0.5
+    env.win.dispatchEvent(
+      makePointerEvent('pointermove', { pointerType: 'mouse', clientX: 860, clientY: 360 }),
+    );
+    expect(input.sampleAim(640, 360, 440).aimRangeRatio).toBeCloseTo(0.5, 4);
+    expect(input.sample(640, 360, 440).aimRangeRatio).toBeCloseTo(0.5, 4);
+
+    // Beyond maxRangePx (600px away) -> clamped to 1.0
+    env.win.dispatchEvent(
+      makePointerEvent('pointermove', { pointerType: 'mouse', clientX: 1240, clientY: 360 }),
+    );
+    expect(input.sampleAim(640, 360, 440).aimRangeRatio).toBe(1);
+    expect(input.sample(640, 360, 440).aimRangeRatio).toBe(1);
+  });
+
+  it('sets InputFlags.RELOAD on KeyR only during active match and sampleAim does not consume it', () => {
+    env = installDomStubs();
+    input = new InputManager(env.stageEl as unknown as HTMLElement);
+
+    // In lobby (matchActive = false) -> KeyR is ignored.
+    env.win.dispatchEvent(makeKeyEvent('keydown', 'KeyR'));
+    expect(input.sample(640, 360).flags & InputFlags.RELOAD).toBe(0);
+
+    input.setMatchActive(true);
+
+    // Typing R inside an input element -> ignored.
+    env.win.dispatchEvent(makeKeyEvent('keydown', 'KeyR', new FakeInputElement()));
+    expect(input.sample(640, 360).flags & InputFlags.RELOAD).toBe(0);
+
+    // Pressing R during active match -> queued, NOT consumed by sampleAim, consumed once by sample.
+    env.win.dispatchEvent(makeKeyEvent('keydown', 'KeyR'));
+    input.sampleAim(640, 360);
+    const first = input.sample(640, 360);
+    expect(first.flags & InputFlags.RELOAD).not.toBe(0);
+    const second = input.sample(640, 360);
+    expect(second.flags & InputFlags.RELOAD).toBe(0);
+  });
 });

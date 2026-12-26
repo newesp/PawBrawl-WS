@@ -1,5 +1,10 @@
 import './styles/main.scss';
-import { MessageType, RoomPhase, type MatchRankingEntry } from '@pawbrawl/protocol';
+import {
+  type AmmoReloadModeValue,
+  MessageType,
+  RoomPhase,
+  type MatchRankingEntry,
+} from '@pawbrawl/protocol';
 import { getClientEndpoints } from './env.js';
 import { AssetManager } from './engine/AssetManager.js';
 import {
@@ -58,7 +63,11 @@ async function bootstrap(): Promise<void> {
     onPlayAgain: () => {
       resultUI.hide();
       if (lastMode === 'offline') {
-        startOffline(lobbyUI.getSelectedBrawler(), lastNickname);
+        startOffline(
+          lobbyUI.getSelectedBrawler(),
+          lastNickname,
+          lobbyUI.getSelectedAmmoReloadMode(),
+        );
       } else {
         leaveOnlineAndReset();
         void joinQuickPlay(lastNickname);
@@ -119,20 +128,23 @@ async function bootstrap(): Promise<void> {
         lastNickname = nickname;
         void joinQuickPlay(nickname);
       },
-      onCreatePrivateRoom: (nickname) => {
+      onCreatePrivateRoom: (nickname, ammoReloadMode) => {
         audio.unlock();
         lastNickname = nickname;
-        void createAndJoinPrivateRoom(nickname);
+        void createAndJoinPrivateRoom(nickname, ammoReloadMode);
       },
       onJoinPrivateRoom: (roomCode, nickname) => {
         audio.unlock();
         lastNickname = nickname;
         connectAndJoinRoom(roomCode, nickname);
       },
-      onOfflinePractice: (nickname) => {
+      onOfflinePractice: (nickname, ammoReloadMode) => {
         audio.unlock();
         lastNickname = nickname;
-        startOffline(lobbyUI.getSelectedBrawler(), nickname);
+        startOffline(lobbyUI.getSelectedBrawler(), nickname, ammoReloadMode);
+      },
+      onSetRoomSettings: (ammoReloadMode) => {
+        socket?.send({ type: MessageType.SET_ROOM_SETTINGS, ammoReloadMode });
       },
       onStartPrivateMatch: () => {
         socket?.send({ type: MessageType.START_MATCH });
@@ -200,18 +212,28 @@ async function bootstrap(): Promise<void> {
   function startOffline(
     brawlerId: ReturnType<LobbyUI['getSelectedBrawler']>,
     nickname: string,
+    ammoReloadMode: AmmoReloadModeValue,
   ): void {
     stopActiveSessions();
     leaveOnlineAndReset();
     lastMode = 'offline';
     lobbyUI.hide();
     resultUI.hide();
-    offlineSession = new OfflineMatchSession(brawlerId, nickname, renderer, input, hudUI, audio, {
-      onMatchEnd: (rankings: readonly MatchRankingEntry[], slot: number) => {
-        stopActiveSessions();
-        resultUI.show(rankings, slot);
+    offlineSession = new OfflineMatchSession(
+      brawlerId,
+      nickname,
+      ammoReloadMode,
+      renderer,
+      input,
+      hudUI,
+      audio,
+      {
+        onMatchEnd: (rankings: readonly MatchRankingEntry[], slot: number) => {
+          stopActiveSessions();
+          resultUI.show(rankings, slot);
+        },
       },
-    });
+    );
     offlineSession.start();
   }
 
@@ -235,10 +257,13 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  async function createAndJoinPrivateRoom(nickname: string): Promise<void> {
+  async function createAndJoinPrivateRoom(
+    nickname: string,
+    ammoReloadMode: AmmoReloadModeValue,
+  ): Promise<void> {
     lobbyUI.clearError();
     try {
-      const res = await api.createPrivateRoom();
+      const res = await api.createPrivateRoom(ammoReloadMode);
       connectAndJoinRoom(res.roomCode, nickname);
     } catch {
       lobbyUI.showError('無法建立私人房間，請確認伺服器狀態或先進行離線練習');
@@ -284,6 +309,7 @@ async function bootstrap(): Promise<void> {
             localSlot,
             lobbyUI.getSelectedBrawler(),
             msg.roomCode,
+            msg.ammoReloadMode,
             renderer,
             input,
             hudUI,

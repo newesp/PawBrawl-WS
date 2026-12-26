@@ -4,8 +4,11 @@ import {
   MAX_PLAYERS,
   MatchSimulation,
   SIM_DT,
+  getBrawlerConfig,
 } from '@pawbrawl/core';
 import {
+  AmmoReloadMode,
+  type AmmoReloadModeValue,
   InputFlags,
   MatchEventType,
   type MatchEventMessage,
@@ -16,7 +19,7 @@ import {
 } from '@pawbrawl/protocol';
 import { FixedTimestepLoop } from '../engine/FixedTimestepLoop.js';
 import {
-  findAutoAimTargetAngle,
+  findAutoAimTarget,
   interpolateProjectiles,
   lerp,
   lerpAngle,
@@ -46,6 +49,7 @@ export class OfflineMatchSession {
   private focusSlot = 0;
   private inputSeq = 1;
   private lastAimAngle = 0;
+  private lastAimRangeRatio = 1;
   private endedNotified = false;
   private readonly prevBrawlers = new Map<number, { x: number; y: number; aimAngle: number }>();
   private prevProjectiles: readonly SnapshotProjectile[] = [];
@@ -54,6 +58,7 @@ export class OfflineMatchSession {
   constructor(
     brawlerId: BrawlerId,
     nickname: string,
+    ammoReloadMode: AmmoReloadModeValue,
     renderer: ArenaRenderer,
     input: InputManager,
     hud: HudUI,
@@ -75,6 +80,7 @@ export class OfflineMatchSession {
 
     this.sim = new MatchSimulation(participants, {
       seed: Date.now(),
+      ammoReloadMode,
       onEvent: (event) => {
         this.handleEvent(event);
       },
@@ -84,7 +90,10 @@ export class OfflineMatchSession {
       .map((b) => new BotController(this.sim, b, Date.now() + b.slot * 31));
 
     this.renderer.resetMatchState();
-    this.hud.setModeLabel('離線練習');
+    this.hud.setAmmoReloadMode(ammoReloadMode);
+    this.hud.setModeLabel(
+      ammoReloadMode === AmmoReloadMode.MAGAZINE ? '離線練習 · 整匣' : '離線練習',
+    );
     this.hud.show();
     this.capturePrevState();
 
@@ -130,12 +139,14 @@ export class OfflineMatchSession {
     const self = this.sim.findBrawler(this.localSlot);
     if (self && self.alive) {
       const screen = this.renderer.getScreenCoords(self.x, self.y);
-      const autoAimAngle = findAutoAimTargetAngle(
+      const maxRangePx = getBrawlerConfig(self.brawlerId).attackRange;
+      const autoAimTarget = findAutoAimTarget(
         this.sim.toSnapshotForViewer(this.localSlot, this.inputSeq),
         this.localSlot,
       );
-      const sampled = this.input.sample(screen.x, screen.y, autoAimAngle);
+      const sampled = this.input.sample(screen.x, screen.y, maxRangePx, autoAimTarget);
       this.lastAimAngle = sampled.aimAngle;
+      this.lastAimRangeRatio = sampled.aimRangeRatio;
       this.input.setSuperReady(self.superCharge >= 100);
 
       if (
@@ -156,6 +167,7 @@ export class OfflineMatchSession {
         moveX: sampled.moveX,
         moveY: sampled.moveY,
         aimAngle: sampled.aimAngle,
+        aimRangeRatio: sampled.aimRangeRatio,
         flags: sampled.flags,
         inputSeq: this.inputSeq++,
       });
@@ -223,18 +235,22 @@ export class OfflineMatchSession {
     const snap = this.interpolateSnapshot(rawSnap, alpha);
 
     let aimAngle = this.lastAimAngle;
+    let aimRangeRatio = this.lastAimRangeRatio;
     let aiming = false;
     if (!isSpectating) {
       const selfSnap = snap.brawlers.find((b) => b.slot === this.localSlot);
       if (selfSnap) {
         const screen = this.renderer.getScreenCoords(selfSnap.x, selfSnap.y);
-        const autoAimAngle = this.input.isJoysticksVisible
-          ? findAutoAimTargetAngle(snap, this.localSlot)
+        const maxRangePx = getBrawlerConfig(selfSnap.brawlerId).attackRange;
+        const autoAimTarget = this.input.isJoysticksVisible
+          ? findAutoAimTarget(snap, this.localSlot)
           : undefined;
-        const aim = this.input.sampleAim(screen.x, screen.y, autoAimAngle);
+        const aim = this.input.sampleAim(screen.x, screen.y, maxRangePx, autoAimTarget);
         aimAngle = aim.aimAngle;
+        aimRangeRatio = aim.aimRangeRatio;
         aiming = aim.aiming;
         this.lastAimAngle = aimAngle;
+        this.lastAimRangeRatio = aimRangeRatio;
       }
     }
 
@@ -244,6 +260,7 @@ export class OfflineMatchSession {
       this.focusSlot,
       {
         angle: aimAngle,
+        rangeRatio: aimRangeRatio,
         aiming,
         localSlot: this.localSlot,
       },
@@ -273,6 +290,11 @@ export class OfflineMatchSession {
       this.renderer.spawnBurst(event.x, event.y, '#fbbf24', 12);
     } else if (event.eventType === MatchEventType.WALL_DESTROYED) {
       this.renderer.spawnBurst(event.x, event.y, '#e08a4f', 10);
+    } else if (event.eventType === MatchEventType.AMMO_RELOADED) {
+      if (event.sourceSlot === this.localSlot) {
+        this.audio.playReload();
+        this.hud.triggerReloadFlash();
+      }
     }
   }
 }

@@ -1,5 +1,7 @@
-import { SIM_DT, createDefaultArena, tileIndex } from '@pawbrawl/core';
+import { SIM_DT, createDefaultArena, getBrawlerConfig, tileIndex } from '@pawbrawl/core';
 import {
+  AmmoReloadMode,
+  type AmmoReloadModeValue,
   InputFlags,
   MatchEventType,
   MessageType,
@@ -8,7 +10,7 @@ import {
   type SnapshotMessage,
 } from '@pawbrawl/protocol';
 import { FixedTimestepLoop } from '../engine/FixedTimestepLoop.js';
-import { findAutoAimTargetAngle } from '../engine/interpolation.js';
+import { findAutoAimTarget } from '../engine/interpolation.js';
 import type { InputManager } from '../engine/InputManager.js';
 import type { SynthAudioManager } from '../engine/SynthAudioManager.js';
 import type { GameSocketClient } from '../net/GameSocketClient.js';
@@ -35,6 +37,7 @@ export class OnlineMatchSession {
   private focusSlot: number;
   private inputSeq = 1;
   private lastAimAngle = 0;
+  private lastAimRangeRatio = 1;
   private lastShotAudioMs = 0;
   private lastSampled: SnapshotMessage | null = null;
   private lastEventUnsub: (() => void) | null = null;
@@ -44,6 +47,7 @@ export class OnlineMatchSession {
     localSlot: number,
     brawlerId: number,
     roomCode: string,
+    ammoReloadMode: AmmoReloadModeValue,
     renderer: ArenaRenderer,
     input: InputManager,
     hud: HudUI,
@@ -60,7 +64,12 @@ export class OnlineMatchSession {
     this.tiles = createDefaultArena().tiles.slice();
 
     this.renderer.resetMatchState();
-    this.hud.setModeLabel(`ONLINE · ${roomCode}`);
+    this.hud.setAmmoReloadMode(ammoReloadMode);
+    this.hud.setModeLabel(
+      ammoReloadMode === AmmoReloadMode.MAGAZINE
+        ? `ONLINE · ${roomCode} · 整匣`
+        : `ONLINE · ${roomCode}`,
+    );
     this.hud.show();
 
     this.lastEventUnsub = this.socket.events.on('message', (msg) => {
@@ -116,11 +125,13 @@ export class OnlineMatchSession {
       ? this.renderer.getScreenCoords(self.x, self.y)
       : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
 
-    const autoAimAngle = this.lastSampled
-      ? findAutoAimTargetAngle(this.lastSampled, this.localSlot)
+    const maxRangePx = getBrawlerConfig(self?.brawlerId ?? this.brawlerId).attackRange;
+    const autoAimTarget = this.lastSampled
+      ? findAutoAimTarget(this.lastSampled, this.localSlot)
       : undefined;
-    const sampled = this.input.sample(screen.x, screen.y, autoAimAngle);
+    const sampled = this.input.sample(screen.x, screen.y, maxRangePx, autoAimTarget);
     this.lastAimAngle = sampled.aimAngle;
+    this.lastAimRangeRatio = sampled.aimRangeRatio;
     if (self) {
       this.input.setSuperReady(self.superCharge >= 100);
     }
@@ -155,6 +166,7 @@ export class OnlineMatchSession {
       moveX: sampled.moveX,
       moveY: sampled.moveY,
       aimAngle: sampled.aimAngle,
+      aimRangeRatio: sampled.aimRangeRatio,
       flags: sampled.flags,
     });
   }
@@ -175,16 +187,20 @@ export class OnlineMatchSession {
     }
 
     let aimAngle = this.lastAimAngle;
+    let aimRangeRatio = this.lastAimRangeRatio;
     let aiming = false;
     if (self && !isSpectating) {
       const screen = this.renderer.getScreenCoords(self.x, self.y);
-      const autoAimAngle = this.input.isJoysticksVisible
-        ? findAutoAimTargetAngle(snap, this.localSlot)
+      const maxRangePx = getBrawlerConfig(self.brawlerId).attackRange;
+      const autoAimTarget = this.input.isJoysticksVisible
+        ? findAutoAimTarget(snap, this.localSlot)
         : undefined;
-      const aim = this.input.sampleAim(screen.x, screen.y, autoAimAngle);
+      const aim = this.input.sampleAim(screen.x, screen.y, maxRangePx, autoAimTarget);
       aimAngle = aim.aimAngle;
+      aimRangeRatio = aim.aimRangeRatio;
       aiming = aim.aiming;
       this.lastAimAngle = aimAngle;
+      this.lastAimRangeRatio = aimRangeRatio;
     }
 
     this.renderer.renderSnapshot(
@@ -193,6 +209,7 @@ export class OnlineMatchSession {
       this.focusSlot,
       {
         angle: aimAngle,
+        rangeRatio: aimRangeRatio,
         aiming,
         localSlot: this.localSlot,
       },
@@ -227,6 +244,11 @@ export class OnlineMatchSession {
         void _idx;
       }
       this.renderer.spawnBurst(event.x, event.y, '#e08a4f', 10);
+    } else if (event.eventType === MatchEventType.AMMO_RELOADED) {
+      if (event.sourceSlot === this.localSlot) {
+        this.audio.playReload();
+        this.hud.triggerReloadFlash();
+      }
     }
   }
 }

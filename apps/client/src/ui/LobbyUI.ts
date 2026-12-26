@@ -1,18 +1,35 @@
 import { BRAWLER_CONFIGS, type BrawlerId, getBrawlerConfig } from '@pawbrawl/core';
-import type { RoomStateMessage } from '@pawbrawl/protocol';
+import {
+  AmmoReloadMode,
+  type AmmoReloadModeValue,
+  RoomPhase,
+  type RoomStateMessage,
+} from '@pawbrawl/protocol';
 
 export interface LobbyCallbacks {
   onSelectBrawler(id: BrawlerId): void;
   onQuickPlay(nickname: string): void;
-  onCreatePrivateRoom(nickname: string): void;
+  onCreatePrivateRoom(nickname: string, ammoReloadMode: AmmoReloadModeValue): void;
   onJoinPrivateRoom(roomCode: string, nickname: string): void;
-  onOfflinePractice(nickname: string): void;
+  onOfflinePractice(nickname: string, ammoReloadMode: AmmoReloadModeValue): void;
+  onSetRoomSettings(ammoReloadMode: AmmoReloadModeValue): void;
   onStartPrivateMatch(): void;
   onLeaveWaitingRoom(): void;
   onToggleFullscreen(): void;
 }
 
 const NICKNAME_KEY = 'pawbrawl.nickname';
+const AMMO_MODE_KEY = 'pawbrawl.ammoMode';
+
+function getAmmoModeLabel(mode: AmmoReloadModeValue): string {
+  return mode === AmmoReloadMode.MAGAZINE ? '整匣換彈' : '逐格回復';
+}
+
+function getAmmoModeHint(mode: AmmoReloadModeValue): string {
+  return mode === AmmoReloadMode.MAGAZINE
+    ? '整匣：打空、停火 1.5s 或按 R 一次補滿 3 發'
+    : '逐格：消耗後自動逐格回復';
+}
 
 export class LobbyUI {
   readonly element: HTMLDivElement;
@@ -31,8 +48,12 @@ export class LobbyUI {
   private readonly quickPlayBtn: HTMLButtonElement;
   private readonly createRoomBtn: HTMLButtonElement;
   private readonly joinRoomBtn: HTMLButtonElement;
+  private readonly ammoModePerSlotBtn: HTMLButtonElement;
+  private readonly ammoModeMagazineBtn: HTMLButtonElement;
+  private readonly ammoModeHint: HTMLDivElement;
 
   private selectedBrawler: BrawlerId = 0;
+  private selectedAmmoReloadMode: AmmoReloadModeValue;
 
   constructor(
     callbacks: LobbyCallbacks,
@@ -41,6 +62,10 @@ export class LobbyUI {
     initialFullscreen = false,
   ) {
     this.callbacks = callbacks;
+    this.selectedAmmoReloadMode =
+      localStorage.getItem(AMMO_MODE_KEY) === String(AmmoReloadMode.MAGAZINE)
+        ? AmmoReloadMode.MAGAZINE
+        : AmmoReloadMode.PER_SLOT;
     this.element = document.createElement('div');
     this.element.className = 'lobby-overlay';
 
@@ -127,6 +152,32 @@ export class LobbyUI {
       localStorage.setItem(NICKNAME_KEY, this.getNickname());
     });
 
+    const ammoModeBox = document.createElement('div');
+    ammoModeBox.className = 'ammo-mode-box';
+    const ammoModeLabel = document.createElement('div');
+    ammoModeLabel.className = 'field-label';
+    ammoModeLabel.textContent = '彈藥模式（私人房／離線）';
+    const ammoSegmented = document.createElement('div');
+    ammoSegmented.className = 'segmented-control';
+    this.ammoModePerSlotBtn = document.createElement('button');
+    this.ammoModePerSlotBtn.type = 'button';
+    this.ammoModePerSlotBtn.className = 'segmented-btn';
+    this.ammoModePerSlotBtn.textContent = getAmmoModeLabel(AmmoReloadMode.PER_SLOT);
+    this.ammoModePerSlotBtn.addEventListener('click', () => {
+      this.setSelectedAmmoReloadMode(AmmoReloadMode.PER_SLOT);
+    });
+    this.ammoModeMagazineBtn = document.createElement('button');
+    this.ammoModeMagazineBtn.type = 'button';
+    this.ammoModeMagazineBtn.className = 'segmented-btn';
+    this.ammoModeMagazineBtn.textContent = getAmmoModeLabel(AmmoReloadMode.MAGAZINE);
+    this.ammoModeMagazineBtn.addEventListener('click', () => {
+      this.setSelectedAmmoReloadMode(AmmoReloadMode.MAGAZINE);
+    });
+    ammoSegmented.append(this.ammoModePerSlotBtn, this.ammoModeMagazineBtn);
+    this.ammoModeHint = document.createElement('div');
+    this.ammoModeHint.className = 'ammo-mode-hint';
+    ammoModeBox.append(ammoModeLabel, ammoSegmented, this.ammoModeHint);
+
     this.quickPlayBtn = document.createElement('button');
     this.quickPlayBtn.type = 'button';
     this.quickPlayBtn.className = 'btn-primary';
@@ -142,7 +193,7 @@ export class LobbyUI {
     this.createRoomBtn.textContent = '🏠 建立私人房間';
     this.createRoomBtn.addEventListener('click', () => {
       this.persistNickname();
-      this.callbacks.onCreatePrivateRoom(this.getNickname());
+      this.callbacks.onCreatePrivateRoom(this.getNickname(), this.selectedAmmoReloadMode);
     });
 
     const roomRow = document.createElement('div');
@@ -174,7 +225,7 @@ export class LobbyUI {
     offlineBtn.textContent = '🤖 離線練習 (Instant Bot)';
     offlineBtn.addEventListener('click', () => {
       this.persistNickname();
-      this.callbacks.onOfflinePractice(this.getNickname());
+      this.callbacks.onOfflinePractice(this.getNickname(), this.selectedAmmoReloadMode);
     });
 
     this.errorBox = document.createElement('div');
@@ -184,6 +235,7 @@ export class LobbyUI {
       this.kitBox,
       nickLabel,
       this.nicknameInput,
+      ammoModeBox,
       this.quickPlayBtn,
       this.createRoomBtn,
       roomRow,
@@ -199,10 +251,33 @@ export class LobbyUI {
 
     this.element.append(header, this.mainGrid, this.waitingCard);
     this.setSelectedBrawler(0);
+    this.syncAmmoModeButtons();
   }
 
   getSelectedBrawler(): BrawlerId {
     return this.selectedBrawler;
+  }
+
+  getSelectedAmmoReloadMode(): AmmoReloadModeValue {
+    return this.selectedAmmoReloadMode;
+  }
+
+  private setSelectedAmmoReloadMode(mode: AmmoReloadModeValue): void {
+    this.selectedAmmoReloadMode = mode;
+    localStorage.setItem(AMMO_MODE_KEY, String(mode));
+    this.syncAmmoModeButtons();
+  }
+
+  private syncAmmoModeButtons(): void {
+    this.ammoModePerSlotBtn.classList.toggle(
+      'is-active',
+      this.selectedAmmoReloadMode === AmmoReloadMode.PER_SLOT,
+    );
+    this.ammoModeMagazineBtn.classList.toggle(
+      'is-active',
+      this.selectedAmmoReloadMode === AmmoReloadMode.MAGAZINE,
+    );
+    this.ammoModeHint.textContent = getAmmoModeHint(this.selectedAmmoReloadMode);
   }
 
   setSelectedBrawler(id: BrawlerId): void {
@@ -280,6 +355,40 @@ export class LobbyUI {
     });
     banner.append(left, copyBtn);
 
+    const settingsRow = document.createElement('div');
+    settingsRow.className = 'room-settings-row';
+    const settingsLabel = document.createElement('span');
+    settingsLabel.className = 'room-settings-label';
+    settingsLabel.textContent = '彈藥模式';
+    settingsRow.appendChild(settingsLabel);
+
+    if (state.isPrivate && state.phase === RoomPhase.WAITING && isHost) {
+      const seg = document.createElement('div');
+      seg.className = 'segmented-control is-compact';
+      const modes: readonly AmmoReloadModeValue[] = [
+        AmmoReloadMode.PER_SLOT,
+        AmmoReloadMode.MAGAZINE,
+      ];
+      for (const mode of modes) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `segmented-btn ${state.ammoReloadMode === mode ? 'is-active' : ''}`;
+        btn.textContent = getAmmoModeLabel(mode);
+        btn.addEventListener('click', () => {
+          if (state.ammoReloadMode !== mode) {
+            this.callbacks.onSetRoomSettings(mode);
+          }
+        });
+        seg.appendChild(btn);
+      }
+      settingsRow.appendChild(seg);
+    } else {
+      const modeBadge = document.createElement('span');
+      modeBadge.className = 'badge';
+      modeBadge.textContent = getAmmoModeLabel(state.ammoReloadMode);
+      settingsRow.appendChild(modeBadge);
+    }
+
     const statusLine = document.createElement('div');
     statusLine.className = 'field-label';
     statusLine.textContent =
@@ -338,7 +447,7 @@ export class LobbyUI {
     });
     actions.append(leaveBtn, startBtn);
 
-    this.waitingCard.append(banner, statusLine, list, actions);
+    this.waitingCard.append(banner, settingsRow, statusLine, list, actions);
   }
 
   showMainLobby(): void {

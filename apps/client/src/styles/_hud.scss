@@ -102,9 +102,37 @@
   @include glass-panel;
 }
 
+.ammo-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.ammo-status {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  color: $color-text-muted;
+
+  &.is-reloading {
+    color: #38bdf8;
+  }
+}
+
 .ammo-pips {
   display: flex;
   gap: 4px;
+
+  &.is-reloading .ammo-fill {
+    background: linear-gradient(90deg, #38bdf8, #2dd4bf);
+  }
+
+  &.is-reload-flash .ammo-pip {
+    box-shadow: 0 0 10px rgba(56, 189, 248, 0.85);
+    transform: scale(1.06);
+  }
 }
 
 .ammo-pip {
@@ -113,6 +141,9 @@
   border-radius: $radius-pill;
   background: rgba(255, 255, 255, 0.16);
   overflow: hidden;
+  transition:
+    transform 0.14s ease,
+    box-shadow 0.14s ease;
 
   .ammo-fill {
     height: 100%;
