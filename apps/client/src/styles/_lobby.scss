@@ -257,7 +257,7 @@
   }
 }
 
-.ammo-mode-box {
+.setting-mode-box {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -271,6 +271,10 @@
   border-radius: $radius-sm;
   background: rgba(7, 17, 30, 0.72);
   border: 1px solid $color-border-soft;
+
+  &.is-three-cols {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 
   &.is-compact {
     min-width: 196px;
@@ -298,7 +302,7 @@
   }
 }
 
-.ammo-mode-hint {
+.setting-mode-hint {
   font-size: 11px;
   line-height: 1.4;
   color: $color-text-muted;

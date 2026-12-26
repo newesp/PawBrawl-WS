@@ -1,6 +1,8 @@
 import {
   AmmoReloadMode,
   type AmmoReloadModeValue,
+  DEFAULT_MOVE_SPEED_MODE,
+  type MoveSpeedModeValue,
   type CreateRoomResponse,
   type HealthResponse,
   type MatchmakeResponse,
@@ -28,8 +30,15 @@ export class ApiClient {
     }
   }
 
-  async matchmake(): Promise<MatchmakeResponse> {
-    const res = await fetch(`${this.baseUrl}/api/matchmake`, { method: 'POST' });
+  async matchmake(
+    ammoReloadMode: AmmoReloadModeValue = AmmoReloadMode.PER_SLOT,
+    moveSpeedMode: MoveSpeedModeValue = DEFAULT_MOVE_SPEED_MODE,
+  ): Promise<MatchmakeResponse> {
+    const res = await fetch(`${this.baseUrl}/api/matchmake`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ammoReloadMode, moveSpeedMode }),
+    });
     if (!res.ok) {
       throw new Error(`Matchmake failed (${res.status})`);
     }
@@ -38,11 +47,12 @@ export class ApiClient {
 
   async createPrivateRoom(
     ammoReloadMode: AmmoReloadModeValue = AmmoReloadMode.PER_SLOT,
+    moveSpeedMode: MoveSpeedModeValue = DEFAULT_MOVE_SPEED_MODE,
   ): Promise<CreateRoomResponse> {
     const res = await fetch(`${this.baseUrl}/api/rooms`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ammoReloadMode }),
+      body: JSON.stringify({ ammoReloadMode, moveSpeedMode }),
     });
     if (!res.ok) {
       throw new Error(`Create room failed (${res.status})`);

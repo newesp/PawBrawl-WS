@@ -2,17 +2,33 @@ import { BRAWLER_CONFIGS, type BrawlerId, getBrawlerConfig } from '@pawbrawl/cor
 import {
   AmmoReloadMode,
   type AmmoReloadModeValue,
+  DEFAULT_MOVE_SPEED_MODE,
+  MoveSpeedMode,
+  type MoveSpeedModeValue,
   RoomPhase,
   type RoomStateMessage,
+  getMoveSpeedMultiplier,
 } from '@pawbrawl/protocol';
 
 export interface LobbyCallbacks {
   onSelectBrawler(id: BrawlerId): void;
-  onQuickPlay(nickname: string): void;
-  onCreatePrivateRoom(nickname: string, ammoReloadMode: AmmoReloadModeValue): void;
+  onQuickPlay(
+    nickname: string,
+    ammoReloadMode: AmmoReloadModeValue,
+    moveSpeedMode: MoveSpeedModeValue,
+  ): void;
+  onCreatePrivateRoom(
+    nickname: string,
+    ammoReloadMode: AmmoReloadModeValue,
+    moveSpeedMode: MoveSpeedModeValue,
+  ): void;
   onJoinPrivateRoom(roomCode: string, nickname: string): void;
-  onOfflinePractice(nickname: string, ammoReloadMode: AmmoReloadModeValue): void;
-  onSetRoomSettings(ammoReloadMode: AmmoReloadModeValue): void;
+  onOfflinePractice(
+    nickname: string,
+    ammoReloadMode: AmmoReloadModeValue,
+    moveSpeedMode: MoveSpeedModeValue,
+  ): void;
+  onSetRoomSettings(ammoReloadMode: AmmoReloadModeValue, moveSpeedMode: MoveSpeedModeValue): void;
   onStartPrivateMatch(): void;
   onLeaveWaitingRoom(): void;
   onToggleFullscreen(): void;
@@ -20,6 +36,20 @@ export interface LobbyCallbacks {
 
 const NICKNAME_KEY = 'pawbrawl.nickname';
 const AMMO_MODE_KEY = 'pawbrawl.ammoMode';
+const MOVE_SPEED_KEY = 'pawbrawl.moveSpeedMode';
+
+const MOVE_SPEED_MODES: readonly MoveSpeedModeValue[] = [
+  MoveSpeedMode.SLOW,
+  MoveSpeedMode.MEDIUM,
+  MoveSpeedMode.FAST,
+];
+
+function parseStoredMoveSpeedMode(raw: string | null): MoveSpeedModeValue {
+  if (raw === String(MoveSpeedMode.SLOW)) return MoveSpeedMode.SLOW;
+  if (raw === String(MoveSpeedMode.MEDIUM)) return MoveSpeedMode.MEDIUM;
+  if (raw === String(MoveSpeedMode.FAST)) return MoveSpeedMode.FAST;
+  return DEFAULT_MOVE_SPEED_MODE;
+}
 
 function getAmmoModeLabel(mode: AmmoReloadModeValue): string {
   return mode === AmmoReloadMode.MAGAZINE ? '整匣換彈' : '逐格回復';
@@ -29,6 +59,19 @@ function getAmmoModeHint(mode: AmmoReloadModeValue): string {
   return mode === AmmoReloadMode.MAGAZINE
     ? '整匣：打空、停火 1.5s 或按 R 一次補滿 3 發'
     : '逐格：消耗後自動逐格回復';
+}
+
+function getMoveSpeedLabel(mode: MoveSpeedModeValue): string {
+  if (mode === MoveSpeedMode.SLOW) return '慢';
+  if (mode === MoveSpeedMode.FAST) return '快';
+  return '中';
+}
+
+function getMoveSpeedHint(mode: MoveSpeedModeValue): string {
+  const mult = getMoveSpeedMultiplier(mode).toFixed(1);
+  const label = getMoveSpeedLabel(mode);
+  const suffix = mode === DEFAULT_MOVE_SPEED_MODE ? '（預設）' : '';
+  return `${label}：Brawler 移動速度 ${mult}x${suffix}`;
 }
 
 export class LobbyUI {
@@ -51,9 +94,12 @@ export class LobbyUI {
   private readonly ammoModePerSlotBtn: HTMLButtonElement;
   private readonly ammoModeMagazineBtn: HTMLButtonElement;
   private readonly ammoModeHint: HTMLDivElement;
+  private readonly speedModeBtns = new Map<MoveSpeedModeValue, HTMLButtonElement>();
+  private readonly speedModeHint: HTMLDivElement;
 
   private selectedBrawler: BrawlerId = 0;
   private selectedAmmoReloadMode: AmmoReloadModeValue;
+  private selectedMoveSpeedMode: MoveSpeedModeValue;
 
   constructor(
     callbacks: LobbyCallbacks,
@@ -66,6 +112,7 @@ export class LobbyUI {
       localStorage.getItem(AMMO_MODE_KEY) === String(AmmoReloadMode.MAGAZINE)
         ? AmmoReloadMode.MAGAZINE
         : AmmoReloadMode.PER_SLOT;
+    this.selectedMoveSpeedMode = parseStoredMoveSpeedMode(localStorage.getItem(MOVE_SPEED_KEY));
     this.element = document.createElement('div');
     this.element.className = 'lobby-overlay';
 
@@ -153,10 +200,10 @@ export class LobbyUI {
     });
 
     const ammoModeBox = document.createElement('div');
-    ammoModeBox.className = 'ammo-mode-box';
+    ammoModeBox.className = 'setting-mode-box';
     const ammoModeLabel = document.createElement('div');
     ammoModeLabel.className = 'field-label';
-    ammoModeLabel.textContent = '彈藥模式（私人房／離線）';
+    ammoModeLabel.textContent = '彈藥模式';
     const ammoSegmented = document.createElement('div');
     ammoSegmented.className = 'segmented-control';
     this.ammoModePerSlotBtn = document.createElement('button');
@@ -175,8 +222,30 @@ export class LobbyUI {
     });
     ammoSegmented.append(this.ammoModePerSlotBtn, this.ammoModeMagazineBtn);
     this.ammoModeHint = document.createElement('div');
-    this.ammoModeHint.className = 'ammo-mode-hint';
+    this.ammoModeHint.className = 'setting-mode-hint';
     ammoModeBox.append(ammoModeLabel, ammoSegmented, this.ammoModeHint);
+
+    const speedModeBox = document.createElement('div');
+    speedModeBox.className = 'setting-mode-box';
+    const speedModeLabel = document.createElement('div');
+    speedModeLabel.className = 'field-label';
+    speedModeLabel.textContent = '速度';
+    const speedSegmented = document.createElement('div');
+    speedSegmented.className = 'segmented-control is-three-cols';
+    for (const mode of MOVE_SPEED_MODES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'segmented-btn';
+      btn.textContent = getMoveSpeedLabel(mode);
+      btn.addEventListener('click', () => {
+        this.setSelectedMoveSpeedMode(mode);
+      });
+      this.speedModeBtns.set(mode, btn);
+      speedSegmented.appendChild(btn);
+    }
+    this.speedModeHint = document.createElement('div');
+    this.speedModeHint.className = 'setting-mode-hint';
+    speedModeBox.append(speedModeLabel, speedSegmented, this.speedModeHint);
 
     this.quickPlayBtn = document.createElement('button');
     this.quickPlayBtn.type = 'button';
@@ -184,7 +253,11 @@ export class LobbyUI {
     this.quickPlayBtn.textContent = '⚡ 快速對戰 (Online)';
     this.quickPlayBtn.addEventListener('click', () => {
       this.persistNickname();
-      this.callbacks.onQuickPlay(this.getNickname());
+      this.callbacks.onQuickPlay(
+        this.getNickname(),
+        this.selectedAmmoReloadMode,
+        this.selectedMoveSpeedMode,
+      );
     });
 
     this.createRoomBtn = document.createElement('button');
@@ -193,7 +266,11 @@ export class LobbyUI {
     this.createRoomBtn.textContent = '🏠 建立私人房間';
     this.createRoomBtn.addEventListener('click', () => {
       this.persistNickname();
-      this.callbacks.onCreatePrivateRoom(this.getNickname(), this.selectedAmmoReloadMode);
+      this.callbacks.onCreatePrivateRoom(
+        this.getNickname(),
+        this.selectedAmmoReloadMode,
+        this.selectedMoveSpeedMode,
+      );
     });
 
     const roomRow = document.createElement('div');
@@ -225,7 +302,11 @@ export class LobbyUI {
     offlineBtn.textContent = '🤖 離線練習 (Instant Bot)';
     offlineBtn.addEventListener('click', () => {
       this.persistNickname();
-      this.callbacks.onOfflinePractice(this.getNickname(), this.selectedAmmoReloadMode);
+      this.callbacks.onOfflinePractice(
+        this.getNickname(),
+        this.selectedAmmoReloadMode,
+        this.selectedMoveSpeedMode,
+      );
     });
 
     this.errorBox = document.createElement('div');
@@ -236,6 +317,7 @@ export class LobbyUI {
       nickLabel,
       this.nicknameInput,
       ammoModeBox,
+      speedModeBox,
       this.quickPlayBtn,
       this.createRoomBtn,
       roomRow,
@@ -252,6 +334,7 @@ export class LobbyUI {
     this.element.append(header, this.mainGrid, this.waitingCard);
     this.setSelectedBrawler(0);
     this.syncAmmoModeButtons();
+    this.syncMoveSpeedButtons();
   }
 
   getSelectedBrawler(): BrawlerId {
@@ -262,10 +345,20 @@ export class LobbyUI {
     return this.selectedAmmoReloadMode;
   }
 
+  getSelectedMoveSpeedMode(): MoveSpeedModeValue {
+    return this.selectedMoveSpeedMode;
+  }
+
   private setSelectedAmmoReloadMode(mode: AmmoReloadModeValue): void {
     this.selectedAmmoReloadMode = mode;
     localStorage.setItem(AMMO_MODE_KEY, String(mode));
     this.syncAmmoModeButtons();
+  }
+
+  private setSelectedMoveSpeedMode(mode: MoveSpeedModeValue): void {
+    this.selectedMoveSpeedMode = mode;
+    localStorage.setItem(MOVE_SPEED_KEY, String(mode));
+    this.syncMoveSpeedButtons();
   }
 
   private syncAmmoModeButtons(): void {
@@ -278,6 +371,13 @@ export class LobbyUI {
       this.selectedAmmoReloadMode === AmmoReloadMode.MAGAZINE,
     );
     this.ammoModeHint.textContent = getAmmoModeHint(this.selectedAmmoReloadMode);
+  }
+
+  private syncMoveSpeedButtons(): void {
+    for (const [mode, btn] of this.speedModeBtns.entries()) {
+      btn.classList.toggle('is-active', mode === this.selectedMoveSpeedMode);
+    }
+    this.speedModeHint.textContent = getMoveSpeedHint(this.selectedMoveSpeedMode);
   }
 
   setSelectedBrawler(id: BrawlerId): void {
@@ -355,6 +455,8 @@ export class LobbyUI {
     });
     banner.append(left, copyBtn);
 
+    const canEditSettings = state.isPrivate && state.phase === RoomPhase.WAITING && isHost;
+
     const settingsRow = document.createElement('div');
     settingsRow.className = 'room-settings-row';
     const settingsLabel = document.createElement('span');
@@ -362,7 +464,7 @@ export class LobbyUI {
     settingsLabel.textContent = '彈藥模式';
     settingsRow.appendChild(settingsLabel);
 
-    if (state.isPrivate && state.phase === RoomPhase.WAITING && isHost) {
+    if (canEditSettings) {
       const seg = document.createElement('div');
       seg.className = 'segmented-control is-compact';
       const modes: readonly AmmoReloadModeValue[] = [
@@ -376,7 +478,7 @@ export class LobbyUI {
         btn.textContent = getAmmoModeLabel(mode);
         btn.addEventListener('click', () => {
           if (state.ammoReloadMode !== mode) {
-            this.callbacks.onSetRoomSettings(mode);
+            this.callbacks.onSetRoomSettings(mode, state.moveSpeedMode);
           }
         });
         seg.appendChild(btn);
@@ -387,6 +489,36 @@ export class LobbyUI {
       modeBadge.className = 'badge';
       modeBadge.textContent = getAmmoModeLabel(state.ammoReloadMode);
       settingsRow.appendChild(modeBadge);
+    }
+
+    const speedRow = document.createElement('div');
+    speedRow.className = 'room-settings-row';
+    const speedLabel = document.createElement('span');
+    speedLabel.className = 'room-settings-label';
+    speedLabel.textContent = '速度';
+    speedRow.appendChild(speedLabel);
+
+    if (canEditSettings) {
+      const seg = document.createElement('div');
+      seg.className = 'segmented-control is-three-cols is-compact';
+      for (const mode of MOVE_SPEED_MODES) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `segmented-btn ${state.moveSpeedMode === mode ? 'is-active' : ''}`;
+        btn.textContent = getMoveSpeedLabel(mode);
+        btn.addEventListener('click', () => {
+          if (state.moveSpeedMode !== mode) {
+            this.callbacks.onSetRoomSettings(state.ammoReloadMode, mode);
+          }
+        });
+        seg.appendChild(btn);
+      }
+      speedRow.appendChild(seg);
+    } else {
+      const speedBadge = document.createElement('span');
+      speedBadge.className = 'badge';
+      speedBadge.textContent = `${getMoveSpeedLabel(state.moveSpeedMode)} ${getMoveSpeedMultiplier(state.moveSpeedMode).toFixed(1)}x`;
+      speedRow.appendChild(speedBadge);
     }
 
     const statusLine = document.createElement('div');
@@ -447,7 +579,7 @@ export class LobbyUI {
     });
     actions.append(leaveBtn, startBtn);
 
-    this.waitingCard.append(banner, settingsRow, statusLine, list, actions);
+    this.waitingCard.append(banner, settingsRow, speedRow, statusLine, list, actions);
   }
 
   showMainLobby(): void {

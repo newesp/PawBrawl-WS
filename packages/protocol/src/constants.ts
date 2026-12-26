@@ -20,6 +20,32 @@ export function isAmmoReloadMode(value: unknown): value is AmmoReloadModeValue {
   return value === AmmoReloadMode.PER_SLOT || value === AmmoReloadMode.MAGAZINE;
 }
 
+export const MoveSpeedMode = {
+  SLOW: 0,
+  MEDIUM: 1,
+  FAST: 2,
+} as const;
+
+export type MoveSpeedModeValue = (typeof MoveSpeedMode)[keyof typeof MoveSpeedMode];
+
+export const DEFAULT_MOVE_SPEED_MODE: MoveSpeedModeValue = MoveSpeedMode.MEDIUM;
+
+export const MOVE_SPEED_MULTIPLIERS: Readonly<Record<MoveSpeedModeValue, number>> = {
+  [MoveSpeedMode.SLOW]: 0.6,
+  [MoveSpeedMode.MEDIUM]: 0.8,
+  [MoveSpeedMode.FAST]: 1.0,
+};
+
+export function isMoveSpeedMode(value: unknown): value is MoveSpeedModeValue {
+  return (
+    value === MoveSpeedMode.SLOW || value === MoveSpeedMode.MEDIUM || value === MoveSpeedMode.FAST
+  );
+}
+
+export function getMoveSpeedMultiplier(mode: MoveSpeedModeValue): number {
+  return MOVE_SPEED_MULTIPLIERS[mode];
+}
+
 export const MessageType = {
   // Client -> Server
   JOIN_ROOM: 0x01,

@@ -3,6 +3,7 @@ import {
   AmmoReloadMode,
   InputFlags,
   MatchEventType,
+  MoveSpeedMode,
   type MatchEventMessage,
 } from '@pawbrawl/protocol';
 import {
@@ -431,5 +432,46 @@ describe('@pawbrawl/core MatchSimulation', () => {
     sim.step(SIM_DT);
     expect(bunny.reloadState.kind).toBe('ready');
     expect(bunny.ammo).toBe(1);
+  });
+
+  it('scales Brawler movement speed by moveSpeedMode (default MEDIUM 0.8x, SLOW 0.6x, FAST 1.0x)', () => {
+    const moveOneTick = (
+      moveSpeedMode?: (typeof MoveSpeedMode)[keyof typeof MoveSpeedMode],
+    ): {
+      dx: number;
+      mode: (typeof MoveSpeedMode)[keyof typeof MoveSpeedMode];
+    } => {
+      const sim = new MatchSimulation(
+        [
+          { slot: 0, brawlerId: 0, isBot: false, nickname: 'Bunny' },
+          { slot: 1, brawlerId: 1, isBot: false, nickname: 'Dummy' },
+        ],
+        moveSpeedMode === undefined ? {} : { moveSpeedMode },
+      );
+      const bunny = sim.findBrawler(0)!;
+      bunny.x = 800;
+      bunny.y = 800;
+      sim.submitInput(0, {
+        moveX: 1,
+        moveY: 0,
+        aimAngle: 0,
+        flags: 0,
+        inputSeq: 1,
+      });
+      sim.step(SIM_DT);
+      return { dx: bunny.x - 800, mode: sim.moveSpeedMode };
+    };
+
+    const baseStep = getBrawlerConfig(0).moveSpeed * SIM_DT; // 280 * 0.05 = 14
+    const defaultRun = moveOneTick();
+    const slowRun = moveOneTick(MoveSpeedMode.SLOW);
+    const mediumRun = moveOneTick(MoveSpeedMode.MEDIUM);
+    const fastRun = moveOneTick(MoveSpeedMode.FAST);
+
+    expect(defaultRun.mode).toBe(MoveSpeedMode.MEDIUM);
+    expect(defaultRun.dx).toBeCloseTo(baseStep * 0.8, 5);
+    expect(slowRun.dx).toBeCloseTo(baseStep * 0.6, 5);
+    expect(mediumRun.dx).toBeCloseTo(baseStep * 0.8, 5);
+    expect(fastRun.dx).toBeCloseTo(baseStep * 1.0, 5);
   });
 });

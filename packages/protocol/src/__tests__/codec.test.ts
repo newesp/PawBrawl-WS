@@ -9,6 +9,7 @@ import {
   InputFlags,
   MatchEventType,
   MessageType,
+  MoveSpeedMode,
   PROTOCOL_MAGIC,
   PROTOCOL_VERSION,
   ProtocolDecodeError,
@@ -72,6 +73,7 @@ describe('@pawbrawl/protocol binary codec', () => {
       msg: {
         type: MessageType.SET_ROOM_SETTINGS,
         ammoReloadMode: AmmoReloadMode.MAGAZINE,
+        moveSpeedMode: MoveSpeedMode.SLOW,
       },
     },
     {
@@ -83,6 +85,7 @@ describe('@pawbrawl/protocol binary codec', () => {
         hostSlot: 0,
         isPrivate: true,
         ammoReloadMode: AmmoReloadMode.MAGAZINE,
+        moveSpeedMode: MoveSpeedMode.MEDIUM,
         playerToken: 'secret-token-xyz',
         serverTick: 100,
       },
@@ -96,6 +99,7 @@ describe('@pawbrawl/protocol binary codec', () => {
         hostSlot: 0,
         isPrivate: false,
         ammoReloadMode: AmmoReloadMode.PER_SLOT,
+        moveSpeedMode: MoveSpeedMode.FAST,
         countdownSec: 4,
         members: [
           { slot: 0, brawlerId: 0, isBot: false, isHost: true, connected: true, nickname: 'Alice' },
@@ -284,10 +288,15 @@ describe('@pawbrawl/protocol binary codec', () => {
     };
 
     const setSettingsBytes = encodePacket(
-      { type: MessageType.SET_ROOM_SETTINGS, ammoReloadMode: AmmoReloadMode.PER_SLOT },
+      {
+        type: MessageType.SET_ROOM_SETTINGS,
+        ammoReloadMode: AmmoReloadMode.PER_SLOT,
+        moveSpeedMode: MoveSpeedMode.MEDIUM,
+      },
       1,
     );
     expectInvalidPayload(tamperAndResign(setSettingsBytes, 0, 99));
+    expectInvalidPayload(tamperAndResign(setSettingsBytes, 1, 3));
 
     const welcomeBytes = encodePacket(
       {
@@ -297,13 +306,15 @@ describe('@pawbrawl/protocol binary codec', () => {
         hostSlot: 0,
         isPrivate: true,
         ammoReloadMode: AmmoReloadMode.PER_SLOT,
+        moveSpeedMode: MoveSpeedMode.MEDIUM,
         playerToken: 'tok',
         serverTick: 1,
       },
       2,
     );
-    // roomCode is 1 len byte + 4 ascii bytes = 5; slot(1) + hostSlot(1) + isPrivate(1) => offset 8
+    // roomCode is 1 len byte + 4 ascii bytes = 5; slot(1) + hostSlot(1) + isPrivate(1) => offset 8, 9
     expectInvalidPayload(tamperAndResign(welcomeBytes, 8, 2));
+    expectInvalidPayload(tamperAndResign(welcomeBytes, 9, 4));
 
     const roomStateBytes = encodePacket(
       {
@@ -313,13 +324,15 @@ describe('@pawbrawl/protocol binary codec', () => {
         hostSlot: 0,
         isPrivate: true,
         ammoReloadMode: AmmoReloadMode.PER_SLOT,
+        moveSpeedMode: MoveSpeedMode.MEDIUM,
         countdownSec: 0,
         members: [],
       },
       3,
     );
-    // roomCode(5) + phase(1) + hostSlot(1) + isPrivate(1) => offset 8
+    // roomCode(5) + phase(1) + hostSlot(1) + isPrivate(1) => offset 8, 9
     expectInvalidPayload(tamperAndResign(roomStateBytes, 8, 7));
+    expectInvalidPayload(tamperAndResign(roomStateBytes, 9, 9));
   });
 
   it('rejects malformed packets defensively', () => {

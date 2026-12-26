@@ -2,10 +2,13 @@ import {
   AmmoReloadMode,
   type AmmoReloadModeValue,
   BrawlerStateFlags,
+  DEFAULT_MOVE_SPEED_MODE,
   InputFlags,
   MatchEventType,
   MessageType,
+  type MoveSpeedModeValue,
   ProjectileFlags,
+  getMoveSpeedMultiplier,
   type MatchEventMessage,
   type MatchRankingEntry,
   type SnapshotBrawler,
@@ -176,6 +179,7 @@ export interface MatchSimulationOptions {
   readonly seed?: number;
   readonly arena?: ArenaData;
   readonly ammoReloadMode?: AmmoReloadModeValue;
+  readonly moveSpeedMode?: MoveSpeedModeValue;
   readonly onEvent?: (event: MatchEventMessage) => void;
 }
 
@@ -214,6 +218,7 @@ function resetProjectile(p: PooledProjectile): void {
 export class MatchSimulation {
   readonly arena: ArenaData;
   readonly ammoReloadMode: AmmoReloadModeValue;
+  readonly moveSpeedMode: MoveSpeedModeValue;
   readonly tiles: Uint8Array;
   readonly brawlers: BrawlerEntity[] = [];
   readonly crates: CrateEntity[] = [];
@@ -238,6 +243,7 @@ export class MatchSimulation {
   constructor(participants: readonly ParticipantSpec[], options: MatchSimulationOptions = {}) {
     this.arena = options.arena ?? createDefaultArena();
     this.ammoReloadMode = options.ammoReloadMode ?? AmmoReloadMode.PER_SLOT;
+    this.moveSpeedMode = options.moveSpeedMode ?? DEFAULT_MOVE_SPEED_MODE;
     this.tiles = this.arena.tiles.slice();
     this.rng = new SeededRng(options.seed ?? 20261226);
     this.onEvent = options.onEvent;
@@ -663,7 +669,8 @@ export class MatchSimulation {
         b.y = res.y;
         this.checkDashHits(b);
       } else {
-        const speedMult = b.slowTimer > 0 ? SLOW_SPEED_MULTIPLIER : 1;
+        const slowMult = b.slowTimer > 0 ? SLOW_SPEED_MULTIPLIER : 1;
+        const speedMult = getMoveSpeedMultiplier(this.moveSpeedMode) * slowMult;
         const res = stepBrawlerMovement(
           b,
           b.lastInput.moveX,

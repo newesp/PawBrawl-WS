@@ -1,6 +1,8 @@
 import {
   AmmoReloadMode,
   type AmmoReloadModeValue,
+  DEFAULT_MOVE_SPEED_MODE,
+  type MoveSpeedModeValue,
   RoomPhase,
   type RoomSummary,
 } from '@pawbrawl/protocol';
@@ -64,27 +66,44 @@ export class RoomManager {
     return out;
   }
 
-  findOrCreateQuickPlayRoom(): Room | null {
+  findOrCreateQuickPlayRoom(
+    ammoReloadMode: AmmoReloadModeValue = AmmoReloadMode.PER_SLOT,
+    moveSpeedMode: MoveSpeedModeValue = DEFAULT_MOVE_SPEED_MODE,
+  ): Room | null {
     for (const room of this.rooms.values()) {
-      if (room.hasOpenSeatForQuickPlay()) {
+      if (room.hasOpenSeatForQuickPlay(ammoReloadMode, moveSpeedMode)) {
         return room;
       }
     }
-    return this.createRoom(false, AmmoReloadMode.PER_SLOT);
+    return this.createRoom(false, ammoReloadMode, moveSpeedMode);
   }
 
-  createPrivateRoom(ammoReloadMode: AmmoReloadModeValue = AmmoReloadMode.PER_SLOT): Room | null {
-    return this.createRoom(true, ammoReloadMode);
+  createPrivateRoom(
+    ammoReloadMode: AmmoReloadModeValue = AmmoReloadMode.PER_SLOT,
+    moveSpeedMode: MoveSpeedModeValue = DEFAULT_MOVE_SPEED_MODE,
+  ): Room | null {
+    return this.createRoom(true, ammoReloadMode, moveSpeedMode);
   }
 
-  private createRoom(isPrivate: boolean, ammoReloadMode: AmmoReloadModeValue): Room | null {
+  private createRoom(
+    isPrivate: boolean,
+    ammoReloadMode: AmmoReloadModeValue,
+    moveSpeedMode: MoveSpeedModeValue,
+  ): Room | null {
     if (this.rooms.size >= this.config.maxRooms) {
       return null;
     }
     const code = generateRoomCode(this.rooms);
-    const room = new Room(code, isPrivate, ammoReloadMode, this.config, (disposedCode) => {
-      this.rooms.delete(disposedCode);
-    });
+    const room = new Room(
+      code,
+      isPrivate,
+      ammoReloadMode,
+      moveSpeedMode,
+      this.config,
+      (disposedCode) => {
+        this.rooms.delete(disposedCode);
+      },
+    );
     this.rooms.set(code, room);
     return room;
   }

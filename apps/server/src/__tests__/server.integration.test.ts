@@ -5,11 +5,13 @@ import {
   ErrorCode,
   InputFlags,
   MessageType,
+  MoveSpeedMode,
   PROTOCOL_VERSION,
   RoomPhase,
   type CreateRoomResponse,
   type DecodedPacket,
   type HealthResponse,
+  type MatchmakeResponse,
   type ProtocolMessage,
   type RoomStateMessage,
   type SnapshotMessage,
@@ -378,16 +380,20 @@ describe('@pawbrawl/server integration', () => {
     expect(endSelf.ammo).toBeLessThan(3);
   });
 
-  it('supports private room ammoReloadMode creation, host live toggle, and magazine match simulation', async () => {
+  it('supports private room ammoReloadMode and moveSpeedMode creation, host live toggle, and match simulation', async () => {
     const { url, wsUrl } = await boot();
     const createRes = await fetch(`${url}/api/rooms`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ammoReloadMode: AmmoReloadMode.MAGAZINE }),
+      body: JSON.stringify({
+        ammoReloadMode: AmmoReloadMode.MAGAZINE,
+        moveSpeedMode: MoveSpeedMode.SLOW,
+      }),
     });
     expect(createRes.status).toBe(201);
     const created = (await createRes.json()) as CreateRoomResponse;
     expect(created.ammoReloadMode).toBe(AmmoReloadMode.MAGAZINE);
+    expect(created.moveSpeedMode).toBe(MoveSpeedMode.SLOW);
 
     const host = await TestClient.connect(wsUrl);
     const guest = await TestClient.connect(wsUrl);
@@ -402,8 +408,10 @@ describe('@pawbrawl/server integration', () => {
     });
     const hostWelcome = await host.nextOfType(MessageType.WELCOME);
     expect(hostWelcome.ammoReloadMode).toBe(AmmoReloadMode.MAGAZINE);
+    expect(hostWelcome.moveSpeedMode).toBe(MoveSpeedMode.SLOW);
     const initialState = await host.nextOfType(MessageType.ROOM_STATE);
     expect(initialState.ammoReloadMode).toBe(AmmoReloadMode.MAGAZINE);
+    expect(initialState.moveSpeedMode).toBe(MoveSpeedMode.SLOW);
 
     guest.send({
       type: MessageType.JOIN_ROOM,
@@ -414,25 +422,31 @@ describe('@pawbrawl/server integration', () => {
     });
     const guestWelcome = await guest.nextOfType(MessageType.WELCOME);
     expect(guestWelcome.ammoReloadMode).toBe(AmmoReloadMode.MAGAZINE);
+    expect(guestWelcome.moveSpeedMode).toBe(MoveSpeedMode.SLOW);
     await guest.nextOfType(MessageType.ROOM_STATE);
 
     // Non-host attempting SET_ROOM_SETTINGS gets NOT_HOST.
     guest.send({
       type: MessageType.SET_ROOM_SETTINGS,
       ammoReloadMode: AmmoReloadMode.PER_SLOT,
+      moveSpeedMode: MoveSpeedMode.FAST,
     });
     const notHostErr = await guest.nextOfType(MessageType.ERROR);
     expect(notHostErr.code).toBe(ErrorCode.NOT_HOST);
 
-    // Host toggles to PER_SLOT and back to MAGAZINE; guest receives updated ROOM_STATE.
+    // Host toggles settings; guest receives updated ROOM_STATE.
     host.send({
       type: MessageType.SET_ROOM_SETTINGS,
       ammoReloadMode: AmmoReloadMode.PER_SLOT,
+      moveSpeedMode: MoveSpeedMode.FAST,
     });
     const perSlotState = await new Promise<RoomStateMessage>((resolve) => {
       const wait = async (): Promise<void> => {
         const rs = await guest.nextOfType(MessageType.ROOM_STATE);
-        if (rs.ammoReloadMode === AmmoReloadMode.PER_SLOT) {
+        if (
+          rs.ammoReloadMode === AmmoReloadMode.PER_SLOT &&
+          rs.moveSpeedMode === MoveSpeedMode.FAST
+        ) {
           resolve(rs);
           return;
         }
@@ -441,15 +455,20 @@ describe('@pawbrawl/server integration', () => {
       void wait();
     });
     expect(perSlotState.ammoReloadMode).toBe(AmmoReloadMode.PER_SLOT);
+    expect(perSlotState.moveSpeedMode).toBe(MoveSpeedMode.FAST);
 
     host.send({
       type: MessageType.SET_ROOM_SETTINGS,
       ammoReloadMode: AmmoReloadMode.MAGAZINE,
+      moveSpeedMode: MoveSpeedMode.MEDIUM,
     });
     const magState = await new Promise<RoomStateMessage>((resolve) => {
       const wait = async (): Promise<void> => {
         const rs = await guest.nextOfType(MessageType.ROOM_STATE);
-        if (rs.ammoReloadMode === AmmoReloadMode.MAGAZINE) {
+        if (
+          rs.ammoReloadMode === AmmoReloadMode.MAGAZINE &&
+          rs.moveSpeedMode === MoveSpeedMode.MEDIUM
+        ) {
           resolve(rs);
           return;
         }
@@ -458,6 +477,7 @@ describe('@pawbrawl/server integration', () => {
       void wait();
     });
     expect(magState.ammoReloadMode).toBe(AmmoReloadMode.MAGAZINE);
+    expect(magState.moveSpeedMode).toBe(MoveSpeedMode.MEDIUM);
 
     // Start match in MAGAZINE mode; fire 1 shot then trigger manual RELOAD -> reloadProgress > 0.
     host.send({ type: MessageType.START_MATCH });
@@ -496,5 +516,61 @@ describe('@pawbrawl/server integration', () => {
     });
     const selfReloading = reloadingSnap.brawlers.find((b) => b.slot === hostWelcome.slot)!;
     expect(selfReloading.reloadProgress).toBeGreaterThan(0);
+  });
+
+  it('matchmakes quick-play rooms strictly by matching ammoReloadMode and moveSpeedMode', async () => {
+    const { url, wsUrl } = await boot();
+    const mmSlowMagRes = await fetch(`${url}/api/matchmake`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ammoReloadMode: AmmoReloadMode.MAGAZINE,
+        moveSpeedMode: MoveSpeedMode.SLOW,
+      }),
+    });
+    expect(mmSlowMagRes.status).toBe(200);
+    const mmSlowMag = (await mmSlowMagRes.json()) as MatchmakeResponse;
+    expect(mmSlowMag.ammoReloadMode).toBe(AmmoReloadMode.MAGAZINE);
+    expect(mmSlowMag.moveSpeedMode).toBe(MoveSpeedMode.SLOW);
+
+    const mmFastPerSlotRes = await fetch(`${url}/api/matchmake`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ammoReloadMode: AmmoReloadMode.PER_SLOT,
+        moveSpeedMode: MoveSpeedMode.FAST,
+      }),
+    });
+    expect(mmFastPerSlotRes.status).toBe(200);
+    const mmFastPerSlot = (await mmFastPerSlotRes.json()) as MatchmakeResponse;
+    expect(mmFastPerSlot.roomCode).not.toBe(mmSlowMag.roomCode);
+    expect(mmFastPerSlot.ammoReloadMode).toBe(AmmoReloadMode.PER_SLOT);
+    expect(mmFastPerSlot.moveSpeedMode).toBe(MoveSpeedMode.FAST);
+
+    // Same settings should join the existing public room.
+    const mmSlowMagSecondRes = await fetch(`${url}/api/matchmake`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ammoReloadMode: AmmoReloadMode.MAGAZINE,
+        moveSpeedMode: MoveSpeedMode.SLOW,
+      }),
+    });
+    const mmSlowMagSecond = (await mmSlowMagSecondRes.json()) as MatchmakeResponse;
+    expect(mmSlowMagSecond.roomCode).toBe(mmSlowMag.roomCode);
+
+    // Join confirms WELCOME carries the matched quick-play settings.
+    const c1 = await TestClient.connect(wsUrl);
+    clients.push(c1);
+    c1.send({
+      type: MessageType.JOIN_ROOM,
+      roomCode: mmSlowMag.roomCode,
+      nickname: 'SlowMag',
+      brawlerId: 0,
+      playerToken: '',
+    });
+    const w1 = await c1.nextOfType(MessageType.WELCOME);
+    expect(w1.ammoReloadMode).toBe(AmmoReloadMode.MAGAZINE);
+    expect(w1.moveSpeedMode).toBe(MoveSpeedMode.SLOW);
   });
 });

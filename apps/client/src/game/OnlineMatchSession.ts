@@ -5,6 +5,8 @@ import {
   InputFlags,
   MatchEventType,
   MessageType,
+  MoveSpeedMode,
+  type MoveSpeedModeValue,
   type MatchEventMessage,
   type MatchRankingEntry,
   type SnapshotMessage,
@@ -30,7 +32,7 @@ export class OnlineMatchSession {
   private readonly input: InputManager;
   private readonly hud: HudUI;
   private readonly audio: SynthAudioManager;
-  private readonly interpolator = new SnapshotInterpolator();
+  private readonly interpolator: SnapshotInterpolator;
   private readonly tiles: Uint8Array;
   private readonly loop: FixedTimestepLoop;
 
@@ -48,6 +50,7 @@ export class OnlineMatchSession {
     brawlerId: number,
     roomCode: string,
     ammoReloadMode: AmmoReloadModeValue,
+    moveSpeedMode: MoveSpeedModeValue,
     renderer: ArenaRenderer,
     input: InputManager,
     hud: HudUI,
@@ -61,15 +64,23 @@ export class OnlineMatchSession {
     this.input = input;
     this.hud = hud;
     this.audio = audio;
+    this.interpolator = new SnapshotInterpolator(moveSpeedMode);
     this.tiles = createDefaultArena().tiles.slice();
+
+    const speedLabel =
+      moveSpeedMode === MoveSpeedMode.SLOW
+        ? '慢速'
+        : moveSpeedMode === MoveSpeedMode.FAST
+          ? '快速'
+          : '中速';
+    const modeParts = [`ONLINE · ${roomCode}`, speedLabel];
+    if (ammoReloadMode === AmmoReloadMode.MAGAZINE) {
+      modeParts.push('整匣');
+    }
 
     this.renderer.resetMatchState();
     this.hud.setAmmoReloadMode(ammoReloadMode);
-    this.hud.setModeLabel(
-      ammoReloadMode === AmmoReloadMode.MAGAZINE
-        ? `ONLINE · ${roomCode} · 整匣`
-        : `ONLINE · ${roomCode}`,
-    );
+    this.hud.setModeLabel(modeParts.join(' · '));
     this.hud.show();
 
     this.lastEventUnsub = this.socket.events.on('message', (msg) => {

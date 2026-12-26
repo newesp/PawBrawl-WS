@@ -11,6 +11,8 @@ import {
   type AmmoReloadModeValue,
   InputFlags,
   MatchEventType,
+  MoveSpeedMode,
+  type MoveSpeedModeValue,
   type MatchEventMessage,
   type MatchRankingEntry,
   type SnapshotBrawler,
@@ -59,6 +61,7 @@ export class OfflineMatchSession {
     brawlerId: BrawlerId,
     nickname: string,
     ammoReloadMode: AmmoReloadModeValue,
+    moveSpeedMode: MoveSpeedModeValue,
     renderer: ArenaRenderer,
     input: InputManager,
     hud: HudUI,
@@ -81,6 +84,7 @@ export class OfflineMatchSession {
     this.sim = new MatchSimulation(participants, {
       seed: Date.now(),
       ammoReloadMode,
+      moveSpeedMode,
       onEvent: (event) => {
         this.handleEvent(event);
       },
@@ -89,11 +93,20 @@ export class OfflineMatchSession {
       .filter((b) => b.isBot)
       .map((b) => new BotController(this.sim, b, Date.now() + b.slot * 31));
 
+    const speedLabel =
+      moveSpeedMode === MoveSpeedMode.SLOW
+        ? '慢速'
+        : moveSpeedMode === MoveSpeedMode.FAST
+          ? '快速'
+          : '中速';
+    const modeParts = ['離線練習', speedLabel];
+    if (ammoReloadMode === AmmoReloadMode.MAGAZINE) {
+      modeParts.push('整匣');
+    }
+
     this.renderer.resetMatchState();
     this.hud.setAmmoReloadMode(ammoReloadMode);
-    this.hud.setModeLabel(
-      ammoReloadMode === AmmoReloadMode.MAGAZINE ? '離線練習 · 整匣' : '離線練習',
-    );
+    this.hud.setModeLabel(modeParts.join(' · '));
     this.hud.show();
     this.capturePrevState();
 

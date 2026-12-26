@@ -3,6 +3,7 @@ import type {
   ErrorCodeValue,
   MatchEventTypeValue,
   MessageType,
+  MoveSpeedModeValue,
   RoomPhaseValue,
 } from './constants.js';
 
@@ -113,6 +114,7 @@ export interface SpectateTargetMessage {
 export interface SetRoomSettingsMessage {
   readonly type: typeof MessageType.SET_ROOM_SETTINGS;
   readonly ammoReloadMode: AmmoReloadModeValue;
+  readonly moveSpeedMode: MoveSpeedModeValue;
 }
 
 export type ClientMessage =
@@ -134,6 +136,7 @@ export interface WelcomeMessage {
   readonly hostSlot: number;
   readonly isPrivate: boolean;
   readonly ammoReloadMode: AmmoReloadModeValue;
+  readonly moveSpeedMode: MoveSpeedModeValue;
   readonly playerToken: string;
   readonly serverTick: number;
 }
@@ -145,6 +148,7 @@ export interface RoomStateMessage {
   readonly hostSlot: number;
   readonly isPrivate: boolean;
   readonly ammoReloadMode: AmmoReloadModeValue;
+  readonly moveSpeedMode: MoveSpeedModeValue;
   readonly countdownSec: number;
   readonly members: readonly RoomMemberInfo[];
 }
@@ -240,14 +244,22 @@ export interface RoomSummary {
   readonly maxPlayers: number;
 }
 
+export interface MatchmakeRequest {
+  readonly ammoReloadMode?: AmmoReloadModeValue;
+  readonly moveSpeedMode?: MoveSpeedModeValue;
+}
+
 export interface MatchmakeResponse {
   readonly roomCode: string;
   readonly isPrivate: false;
   readonly wsPath: string;
+  readonly ammoReloadMode: AmmoReloadModeValue;
+  readonly moveSpeedMode: MoveSpeedModeValue;
 }
 
 export interface CreateRoomRequest {
   readonly ammoReloadMode?: AmmoReloadModeValue;
+  readonly moveSpeedMode?: MoveSpeedModeValue;
 }
 
 export interface CreateRoomResponse {
@@ -255,4 +267,5 @@ export interface CreateRoomResponse {
   readonly isPrivate: true;
   readonly wsPath: string;
   readonly ammoReloadMode: AmmoReloadModeValue;
+  readonly moveSpeedMode: MoveSpeedModeValue;
 }

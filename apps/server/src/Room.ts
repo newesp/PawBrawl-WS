@@ -11,12 +11,12 @@ import {
   isBrawlerId,
 } from '@pawbrawl/core';
 import {
-  AmmoReloadMode,
   type AmmoReloadModeValue,
   BinaryWriter,
   ErrorCode,
   type MatchEventMessage,
   MessageType,
+  type MoveSpeedModeValue,
   type PlayerInputMessage,
   type ProtocolMessage,
   type RoomMemberInfo,
@@ -25,6 +25,7 @@ import {
   type RoomSummary,
   encodePacket,
   isAmmoReloadMode,
+  isMoveSpeedMode,
 } from '@pawbrawl/protocol';
 import type { ServerConfig } from './config.js';
 
@@ -72,6 +73,7 @@ export class Room {
 
   private phase: RoomPhaseValue = RoomPhase.WAITING;
   private ammoReloadMode: AmmoReloadModeValue;
+  private moveSpeedMode: MoveSpeedModeValue;
   private hostSlot = -1;
   private joinCounter = 0;
   private seqCounter = 0;
@@ -85,12 +87,14 @@ export class Room {
     roomCode: string,
     isPrivate: boolean,
     ammoReloadMode: AmmoReloadModeValue,
+    moveSpeedMode: MoveSpeedModeValue,
     config: ServerConfig,
     onDispose: (roomCode: string) => void,
   ) {
     this.roomCode = roomCode;
     this.isPrivate = isPrivate;
-    this.ammoReloadMode = isPrivate ? ammoReloadMode : AmmoReloadMode.PER_SLOT;
+    this.ammoReloadMode = ammoReloadMode;
+    this.moveSpeedMode = moveSpeedMode;
     this.config = config;
     this.onDispose = onDispose;
     this.createdAt = Date.now();
@@ -103,6 +107,10 @@ export class Room {
 
   get currentAmmoReloadMode(): AmmoReloadModeValue {
     return this.ammoReloadMode;
+  }
+
+  get currentMoveSpeedMode(): MoveSpeedModeValue {
+    return this.moveSpeedMode;
   }
 
   get currentHostSlot(): number {
@@ -149,9 +157,15 @@ export class Room {
     };
   }
 
-  hasOpenSeatForQuickPlay(): boolean {
+  hasOpenSeatForQuickPlay(
+    ammoReloadMode: AmmoReloadModeValue,
+    moveSpeedMode: MoveSpeedModeValue,
+  ): boolean {
     if (this.isPrivate) return false;
     if (this.phase !== RoomPhase.WAITING && this.phase !== RoomPhase.COUNTDOWN) return false;
+    if (this.ammoReloadMode !== ammoReloadMode || this.moveSpeedMode !== moveSpeedMode) {
+      return false;
+    }
     return this.seats.some((s) => s === null);
   }
 
@@ -194,6 +208,7 @@ export class Room {
           hostSlot: this.hostSlot,
           isPrivate: this.isPrivate,
           ammoReloadMode: this.ammoReloadMode,
+          moveSpeedMode: this.moveSpeedMode,
           playerToken: existing.playerToken,
           serverTick: this.simulation?.serverTick ?? 0,
         });
@@ -246,6 +261,7 @@ export class Room {
       hostSlot: this.hostSlot,
       isPrivate: this.isPrivate,
       ammoReloadMode: this.ammoReloadMode,
+      moveSpeedMode: this.moveSpeedMode,
       playerToken: seat.playerToken,
       serverTick: 0,
     });
@@ -276,7 +292,11 @@ export class Room {
     this.broadcastRoomState();
   }
 
-  setRoomSettings(slot: number, ammoReloadMode: AmmoReloadModeValue): void {
+  setRoomSettings(
+    slot: number,
+    ammoReloadMode: AmmoReloadModeValue,
+    moveSpeedMode: MoveSpeedModeValue,
+  ): void {
     if (!this.isPrivate || this.phase !== RoomPhase.WAITING) return;
     if (slot !== this.hostSlot) {
       const seat = this.seats[slot];
@@ -289,8 +309,9 @@ export class Room {
       }
       return;
     }
-    if (!isAmmoReloadMode(ammoReloadMode)) return;
+    if (!isAmmoReloadMode(ammoReloadMode) || !isMoveSpeedMode(moveSpeedMode)) return;
     this.ammoReloadMode = ammoReloadMode;
+    this.moveSpeedMode = moveSpeedMode;
     this.lastActivityAt = Date.now();
     this.broadcastRoomState();
   }
@@ -497,6 +518,7 @@ export class Room {
     this.simulation = new MatchSimulation(participants, {
       seed: Date.now() ^ (Math.random() * 0xffffffff),
       ammoReloadMode: this.ammoReloadMode,
+      moveSpeedMode: this.moveSpeedMode,
       onEvent: (event) => {
         this.broadcastMatchEvent(event);
       },
@@ -646,6 +668,7 @@ export class Room {
       hostSlot: this.hostSlot,
       isPrivate: this.isPrivate,
       ammoReloadMode: this.ammoReloadMode,
+      moveSpeedMode: this.moveSpeedMode,
       countdownSec: Math.max(0, Math.ceil(this.countdownRemainingMs / 1000)),
       members,
     });

@@ -2,11 +2,14 @@ import type http from 'node:http';
 import {
   AmmoReloadMode,
   type AmmoReloadModeValue,
+  DEFAULT_MOVE_SPEED_MODE,
+  type MoveSpeedModeValue,
   PROTOCOL_VERSION,
   type CreateRoomResponse,
   type HealthResponse,
   type MatchmakeResponse,
   isAmmoReloadMode,
+  isMoveSpeedMode,
 } from '@pawbrawl/protocol';
 import type { ServerConfig } from './config.js';
 import type { RoomManager } from './RoomManager.js';
@@ -66,6 +69,23 @@ function applyCors(
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 }
 
+function parseRoomSettingsBody(body: unknown): {
+  ammoReloadMode: AmmoReloadModeValue;
+  moveSpeedMode: MoveSpeedModeValue;
+} {
+  let ammoReloadMode: AmmoReloadModeValue = AmmoReloadMode.PER_SLOT;
+  let moveSpeedMode: MoveSpeedModeValue = DEFAULT_MOVE_SPEED_MODE;
+  if (typeof body === 'object' && body !== null) {
+    if ('ammoReloadMode' in body && isAmmoReloadMode(body.ammoReloadMode)) {
+      ammoReloadMode = body.ammoReloadMode;
+    }
+    if ('moveSpeedMode' in body && isMoveSpeedMode(body.moveSpeedMode)) {
+      moveSpeedMode = body.moveSpeedMode;
+    }
+  }
+  return { ammoReloadMode, moveSpeedMode };
+}
+
 function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -106,30 +126,31 @@ export function createHttpHandler(
     }
 
     if (req.method === 'POST' && url.pathname === '/api/matchmake') {
-      const room = roomManager.findOrCreateQuickPlayRoom();
-      if (!room) {
-        sendJson(res, 503, { error: 'SERVER_CAPACITY_FULL' });
-        return;
-      }
-      const payload: MatchmakeResponse = {
-        roomCode: room.roomCode,
-        isPrivate: false,
-        wsPath: '/ws',
-      };
-      sendJson(res, 200, payload);
+      void readOptionalJsonBody(req).then((body) => {
+        if (res.writableEnded) return;
+        const { ammoReloadMode, moveSpeedMode } = parseRoomSettingsBody(body);
+        const room = roomManager.findOrCreateQuickPlayRoom(ammoReloadMode, moveSpeedMode);
+        if (!room) {
+          sendJson(res, 503, { error: 'SERVER_CAPACITY_FULL' });
+          return;
+        }
+        const payload: MatchmakeResponse = {
+          roomCode: room.roomCode,
+          isPrivate: false,
+          wsPath: '/ws',
+          ammoReloadMode: room.currentAmmoReloadMode,
+          moveSpeedMode: room.currentMoveSpeedMode,
+        };
+        sendJson(res, 200, payload);
+      });
       return;
     }
 
     if (req.method === 'POST' && url.pathname === '/api/rooms') {
       void readOptionalJsonBody(req).then((body) => {
         if (res.writableEnded) return;
-        let ammoReloadMode: AmmoReloadModeValue = AmmoReloadMode.PER_SLOT;
-        if (typeof body === 'object' && body !== null && 'ammoReloadMode' in body) {
-          if (isAmmoReloadMode(body.ammoReloadMode)) {
-            ammoReloadMode = body.ammoReloadMode;
-          }
-        }
-        const room = roomManager.createPrivateRoom(ammoReloadMode);
+        const { ammoReloadMode, moveSpeedMode } = parseRoomSettingsBody(body);
+        const room = roomManager.createPrivateRoom(ammoReloadMode, moveSpeedMode);
         if (!room) {
           sendJson(res, 503, { error: 'SERVER_CAPACITY_FULL' });
           return;
@@ -139,6 +160,7 @@ export function createHttpHandler(
           isPrivate: true,
           wsPath: '/ws',
           ammoReloadMode: room.currentAmmoReloadMode,
+          moveSpeedMode: room.currentMoveSpeedMode,
         };
         sendJson(res, 201, payload);
       });

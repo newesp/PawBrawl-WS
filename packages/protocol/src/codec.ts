@@ -14,6 +14,7 @@ import {
   type RoomPhaseValue,
   getMessageTypeName,
   isAmmoReloadMode,
+  isMoveSpeedMode,
 } from './constants.js';
 import { BinaryReader, BinaryWriter, ProtocolDecodeError } from './reader-writer.js';
 import type {
@@ -127,6 +128,7 @@ export function encodePacket(
       break;
     case MessageType.SET_ROOM_SETTINGS:
       writer.writeUint8(message.ammoReloadMode);
+      writer.writeUint8(message.moveSpeedMode);
       break;
     case MessageType.WELCOME:
       writer.writeString(message.roomCode, 12);
@@ -134,6 +136,7 @@ export function encodePacket(
       writer.writeUint8(message.hostSlot);
       writer.writeUint8(message.isPrivate ? 1 : 0);
       writer.writeUint8(message.ammoReloadMode);
+      writer.writeUint8(message.moveSpeedMode);
       writer.writeString(message.playerToken, 64);
       writer.writeUint32(message.serverTick);
       break;
@@ -143,6 +146,7 @@ export function encodePacket(
       writer.writeUint8(message.hostSlot);
       writer.writeUint8(message.isPrivate ? 1 : 0);
       writer.writeUint8(message.ammoReloadMode);
+      writer.writeUint8(message.moveSpeedMode);
       writer.writeUint8(message.countdownSec);
       writer.writeUint8(message.members.length);
       for (let i = 0; i < message.members.length; i++) {
@@ -378,9 +382,17 @@ export function decodePacket(input: ArrayBuffer | Uint8Array): DecodedPacket {
           `Invalid ammoReloadMode in SET_ROOM_SETTINGS: ${ammoReloadMode}.`,
         );
       }
+      const moveSpeedMode = reader.readUint8();
+      if (!isMoveSpeedMode(moveSpeedMode)) {
+        throw new ProtocolDecodeError(
+          'INVALID_PAYLOAD',
+          `Invalid moveSpeedMode in SET_ROOM_SETTINGS: ${moveSpeedMode}.`,
+        );
+      }
       message = {
         type: MessageType.SET_ROOM_SETTINGS,
         ammoReloadMode,
+        moveSpeedMode,
       };
       break;
     }
@@ -396,6 +408,13 @@ export function decodePacket(input: ArrayBuffer | Uint8Array): DecodedPacket {
           `Invalid ammoReloadMode in WELCOME: ${ammoReloadMode}.`,
         );
       }
+      const moveSpeedMode = reader.readUint8();
+      if (!isMoveSpeedMode(moveSpeedMode)) {
+        throw new ProtocolDecodeError(
+          'INVALID_PAYLOAD',
+          `Invalid moveSpeedMode in WELCOME: ${moveSpeedMode}.`,
+        );
+      }
       const playerToken = reader.readString();
       const serverTick = reader.readUint32();
       message = {
@@ -405,6 +424,7 @@ export function decodePacket(input: ArrayBuffer | Uint8Array): DecodedPacket {
         hostSlot,
         isPrivate,
         ammoReloadMode,
+        moveSpeedMode,
         playerToken,
         serverTick,
       };
@@ -420,6 +440,13 @@ export function decodePacket(input: ArrayBuffer | Uint8Array): DecodedPacket {
         throw new ProtocolDecodeError(
           'INVALID_PAYLOAD',
           `Invalid ammoReloadMode in ROOM_STATE: ${ammoReloadMode}.`,
+        );
+      }
+      const moveSpeedMode = reader.readUint8();
+      if (!isMoveSpeedMode(moveSpeedMode)) {
+        throw new ProtocolDecodeError(
+          'INVALID_PAYLOAD',
+          `Invalid moveSpeedMode in ROOM_STATE: ${moveSpeedMode}.`,
         );
       }
       const countdownSec = reader.readUint8();
@@ -446,6 +473,7 @@ export function decodePacket(input: ArrayBuffer | Uint8Array): DecodedPacket {
         hostSlot,
         isPrivate,
         ammoReloadMode,
+        moveSpeedMode,
         countdownSec,
         members,
       };

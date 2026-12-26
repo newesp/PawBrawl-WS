@@ -2,6 +2,7 @@ import './styles/main.scss';
 import {
   type AmmoReloadModeValue,
   MessageType,
+  type MoveSpeedModeValue,
   RoomPhase,
   type MatchRankingEntry,
 } from '@pawbrawl/protocol';
@@ -67,10 +68,15 @@ async function bootstrap(): Promise<void> {
           lobbyUI.getSelectedBrawler(),
           lastNickname,
           lobbyUI.getSelectedAmmoReloadMode(),
+          lobbyUI.getSelectedMoveSpeedMode(),
         );
       } else {
         leaveOnlineAndReset();
-        void joinQuickPlay(lastNickname);
+        void joinQuickPlay(
+          lastNickname,
+          lobbyUI.getSelectedAmmoReloadMode(),
+          lobbyUI.getSelectedMoveSpeedMode(),
+        );
       }
     },
     onBackToLobby: () => {
@@ -123,28 +129,28 @@ async function bootstrap(): Promise<void> {
           socket.send({ type: MessageType.SELECT_BRAWLER, brawlerId: id });
         }
       },
-      onQuickPlay: (nickname) => {
+      onQuickPlay: (nickname, ammoReloadMode, moveSpeedMode) => {
         audio.unlock();
         lastNickname = nickname;
-        void joinQuickPlay(nickname);
+        void joinQuickPlay(nickname, ammoReloadMode, moveSpeedMode);
       },
-      onCreatePrivateRoom: (nickname, ammoReloadMode) => {
+      onCreatePrivateRoom: (nickname, ammoReloadMode, moveSpeedMode) => {
         audio.unlock();
         lastNickname = nickname;
-        void createAndJoinPrivateRoom(nickname, ammoReloadMode);
+        void createAndJoinPrivateRoom(nickname, ammoReloadMode, moveSpeedMode);
       },
       onJoinPrivateRoom: (roomCode, nickname) => {
         audio.unlock();
         lastNickname = nickname;
         connectAndJoinRoom(roomCode, nickname);
       },
-      onOfflinePractice: (nickname, ammoReloadMode) => {
+      onOfflinePractice: (nickname, ammoReloadMode, moveSpeedMode) => {
         audio.unlock();
         lastNickname = nickname;
-        startOffline(lobbyUI.getSelectedBrawler(), nickname, ammoReloadMode);
+        startOffline(lobbyUI.getSelectedBrawler(), nickname, ammoReloadMode, moveSpeedMode);
       },
-      onSetRoomSettings: (ammoReloadMode) => {
-        socket?.send({ type: MessageType.SET_ROOM_SETTINGS, ammoReloadMode });
+      onSetRoomSettings: (ammoReloadMode, moveSpeedMode) => {
+        socket?.send({ type: MessageType.SET_ROOM_SETTINGS, ammoReloadMode, moveSpeedMode });
       },
       onStartPrivateMatch: () => {
         socket?.send({ type: MessageType.START_MATCH });
@@ -213,6 +219,7 @@ async function bootstrap(): Promise<void> {
     brawlerId: ReturnType<LobbyUI['getSelectedBrawler']>,
     nickname: string,
     ammoReloadMode: AmmoReloadModeValue,
+    moveSpeedMode: MoveSpeedModeValue,
   ): void {
     stopActiveSessions();
     leaveOnlineAndReset();
@@ -223,6 +230,7 @@ async function bootstrap(): Promise<void> {
       brawlerId,
       nickname,
       ammoReloadMode,
+      moveSpeedMode,
       renderer,
       input,
       hudUI,
@@ -247,10 +255,14 @@ async function bootstrap(): Promise<void> {
     activeRoomCode = '';
   }
 
-  async function joinQuickPlay(nickname: string): Promise<void> {
+  async function joinQuickPlay(
+    nickname: string,
+    ammoReloadMode: AmmoReloadModeValue,
+    moveSpeedMode: MoveSpeedModeValue,
+  ): Promise<void> {
     lobbyUI.clearError();
     try {
-      const res = await api.matchmake();
+      const res = await api.matchmake(ammoReloadMode, moveSpeedMode);
       connectAndJoinRoom(res.roomCode, nickname);
     } catch {
       lobbyUI.showError('無法連線配對伺服器，可直接點擊「離線練習」開始遊玩');
@@ -260,10 +272,11 @@ async function bootstrap(): Promise<void> {
   async function createAndJoinPrivateRoom(
     nickname: string,
     ammoReloadMode: AmmoReloadModeValue,
+    moveSpeedMode: MoveSpeedModeValue,
   ): Promise<void> {
     lobbyUI.clearError();
     try {
-      const res = await api.createPrivateRoom(ammoReloadMode);
+      const res = await api.createPrivateRoom(ammoReloadMode, moveSpeedMode);
       connectAndJoinRoom(res.roomCode, nickname);
     } catch {
       lobbyUI.showError('無法建立私人房間，請確認伺服器狀態或先進行離線練習');
@@ -310,6 +323,7 @@ async function bootstrap(): Promise<void> {
             lobbyUI.getSelectedBrawler(),
             msg.roomCode,
             msg.ammoReloadMode,
+            msg.moveSpeedMode,
             renderer,
             input,
             hudUI,

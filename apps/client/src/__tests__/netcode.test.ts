@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MatchSimulation, SIM_DT, createDefaultArena } from '@pawbrawl/core';
-import { BrawlerStateFlags, MessageType, type SnapshotMessage } from '@pawbrawl/protocol';
+import {
+  BrawlerStateFlags,
+  MessageType,
+  MoveSpeedMode,
+  type SnapshotMessage,
+} from '@pawbrawl/protocol';
 import { FixedTimestepLoop } from '../engine/FixedTimestepLoop.js';
 import {
   createBrawlerMotionState,
@@ -91,7 +96,7 @@ describe('@pawbrawl/client engine & netcode', () => {
   });
 
   it('SnapshotInterpolator sub-tick interpolates local prediction across render alpha and clamps early remote renderTime', () => {
-    const interp = new SnapshotInterpolator();
+    const interp = new SnapshotInterpolator(MoveSpeedMode.FAST);
     const tiles = createDefaultArena().tiles;
 
     const makeSnap = (
@@ -204,16 +209,58 @@ describe('@pawbrawl/client engine & netcode', () => {
     }
 
     // After first simulation step (frame 3 onwards), every 60Hz render frame should advance
-    // smoothly by ~4.67px (280 px/s / 60 Hz) with zero 0px stall frames and zero 14px jumps.
+    // smoothly by ~3.73px (280 * 0.8 px/s / 60 Hz at default MEDIUM) with zero stall frames or jumps.
     const steadyDeltas: number[] = [];
     for (let i = 4; i < renderedXs.length; i++) {
       steadyDeltas.push(renderedXs[i]! - renderedXs[i - 1]!);
     }
     expect(steadyDeltas.length).toBeGreaterThan(10);
     for (const dx of steadyDeltas) {
-      expect(dx).toBeGreaterThan(4.0);
-      expect(dx).toBeLessThan(5.4);
+      expect(dx).toBeGreaterThan(3.2);
+      expect(dx).toBeLessThan(4.3);
     }
+  });
+
+  it('SnapshotInterpolator scales local prediction by moveSpeedMode (SLOW 0.6x, MEDIUM 0.8x, FAST 1.0x)', () => {
+    const tiles = createDefaultArena().tiles;
+    const snap: SnapshotMessage = {
+      type: MessageType.SNAPSHOT,
+      serverTick: 1,
+      lastProcessedInputSeq: 0,
+      poisonRadius: 1000,
+      remainingSec: 80,
+      aliveCount: 1,
+      brawlers: [
+        {
+          slot: 0,
+          brawlerId: 0,
+          x: 640,
+          y: 800,
+          aimAngle: 0,
+          hp: 3800,
+          maxHp: 3800,
+          ammo: 3,
+          reloadProgress: 0,
+          superCharge: 0,
+          powerCubes: 0,
+          flags: BrawlerStateFlags.ALIVE,
+        },
+      ],
+      projectiles: [],
+      crates: [],
+      cubes: [],
+    };
+
+    const predictDx = (mode: (typeof MoveSpeedMode)[keyof typeof MoveSpeedMode]): number => {
+      const interp = new SnapshotInterpolator(mode);
+      interp.pushSnapshot(snap, 0, tiles, 1000);
+      interp.predictLocalStep(1, 1, 0, 0, tiles, 0.05);
+      return interp.sample(1100, 0, 1)!.brawlers[0]!.x - 640;
+    };
+
+    expect(predictDx(MoveSpeedMode.SLOW)).toBeCloseTo(14 * 0.6, 3);
+    expect(predictDx(MoveSpeedMode.MEDIUM)).toBeCloseTo(14 * 0.8, 3);
+    expect(predictDx(MoveSpeedMode.FAST)).toBeCloseTo(14 * 1.0, 3);
   });
 
   it('stepBrawlerVisualMotion keeps vertical bob smooth, damps to idle, and applies facing hysteresis', () => {

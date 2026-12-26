@@ -5,7 +5,14 @@ import {
   getBrawlerConfig,
   stepBrawlerMovement,
 } from '@pawbrawl/core';
-import { BrawlerStateFlags, type SnapshotBrawler, type SnapshotMessage } from '@pawbrawl/protocol';
+import {
+  BrawlerStateFlags,
+  DEFAULT_MOVE_SPEED_MODE,
+  type MoveSpeedModeValue,
+  type SnapshotBrawler,
+  type SnapshotMessage,
+  getMoveSpeedMultiplier,
+} from '@pawbrawl/protocol';
 import { interpolateProjectiles, lerp, lerpAngle } from '../engine/interpolation.js';
 
 interface TimedSnapshot {
@@ -28,6 +35,7 @@ export class SnapshotInterpolator {
   private readonly buffer = new RingBuffer<TimedSnapshot>(20);
   private readonly pendingInputs = new RingBuffer<PendingInput>(64);
   private readonly interpolationDelayMs = 100;
+  private readonly roomSpeedMult: number;
 
   private prevPredictedX = 0;
   private prevPredictedY = 0;
@@ -35,6 +43,10 @@ export class SnapshotInterpolator {
   private predictedY = 0;
   private localSpeedMult = 1;
   private initializedPrediction = false;
+
+  constructor(moveSpeedMode: MoveSpeedModeValue = DEFAULT_MOVE_SPEED_MODE) {
+    this.roomSpeedMult = getMoveSpeedMultiplier(moveSpeedMode);
+  }
 
   pushSnapshot(
     snapshot: SnapshotMessage,
@@ -61,7 +73,7 @@ export class SnapshotInterpolator {
     this.pendingInputs.clear();
 
     const cfg = getBrawlerConfig(local.brawlerId);
-    const moveSpeed = cfg.moveSpeed * this.localSpeedMult;
+    const moveSpeed = cfg.moveSpeed * this.roomSpeedMult * this.localSpeedMult;
     let rx = local.x;
     let ry = local.y;
     for (let i = 0; i < remaining.length; i++) {
@@ -122,7 +134,7 @@ export class SnapshotInterpolator {
       { x: this.predictedX, y: this.predictedY },
       moveX,
       moveY,
-      cfg.moveSpeed * this.localSpeedMult,
+      cfg.moveSpeed * this.roomSpeedMult * this.localSpeedMult,
       dt,
       tiles,
     );
