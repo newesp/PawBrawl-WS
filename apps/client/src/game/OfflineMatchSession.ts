@@ -10,8 +10,17 @@ import {
   MatchEventType,
   type MatchEventMessage,
   type MatchRankingEntry,
+  type SnapshotBrawler,
+  type SnapshotMessage,
+  type SnapshotProjectile,
 } from '@pawbrawl/protocol';
 import { FixedTimestepLoop } from '../engine/FixedTimestepLoop.js';
+import {
+  findAutoAimTargetAngle,
+  interpolateProjectiles,
+  lerp,
+  lerpAngle,
+} from '../engine/interpolation.js';
 import type { InputManager } from '../engine/InputManager.js';
 import type { SynthAudioManager } from '../engine/SynthAudioManager.js';
 import type { ArenaRenderer } from '../render/ArenaRenderer.js';
@@ -39,6 +48,9 @@ export class OfflineMatchSession {
   private lastAimAngle = 0;
   private lastAiming = false;
   private endedNotified = false;
+  private readonly prevBrawlers = new Map<number, { x: number; y: number; aimAngle: number }>();
+  private prevProjectiles: readonly SnapshotProjectile[] = [];
+  private prevPoisonRadius = 0;
 
   constructor(
     brawlerId: BrawlerId,
@@ -75,24 +87,27 @@ export class OfflineMatchSession {
     this.renderer.resetMatchState();
     this.hud.setModeLabel('離線練習');
     this.hud.show();
+    this.capturePrevState();
 
     this.loop = new FixedTimestepLoop(
       SIM_DT,
       (dt) => {
         this.fixedUpdate(dt);
       },
-      (_alpha, frameDt) => {
-        this.render(frameDt);
+      (alpha, frameDt) => {
+        this.render(alpha, frameDt);
       },
     );
   }
 
   start(): void {
+    this.input.setMatchActive(true);
     this.loop.start();
   }
 
   stop(): void {
     this.loop.stop();
+    this.input.setMatchActive(false);
     this.hud.hide();
   }
 
@@ -116,14 +131,26 @@ export class OfflineMatchSession {
     const self = this.sim.findBrawler(this.localSlot);
     if (self && self.alive) {
       const screen = this.renderer.getScreenCoords(self.x, self.y);
-      const sampled = this.input.sample(screen.x, screen.y);
+      const autoAimAngle = findAutoAimTargetAngle(
+        this.sim.toSnapshotForViewer(this.localSlot, this.inputSeq),
+        this.localSlot,
+      );
+      const sampled = this.input.sample(screen.x, screen.y, autoAimAngle);
       this.lastAimAngle = sampled.aimAngle;
       this.lastAiming = sampled.aiming;
       this.input.setSuperReady(self.superCharge >= 100);
 
-      if ((sampled.flags & InputFlags.SUPER) !== 0 && self.superCharge >= 100) {
+      if (
+        (sampled.flags & InputFlags.SUPER) !== 0 &&
+        self.superCharge >= 100 &&
+        self.dashTimer <= 0
+      ) {
         this.audio.playSuper();
-      } else if ((sampled.flags & InputFlags.FIRE) !== 0 && self.ammo >= 1) {
+      } else if (
+        (sampled.flags & InputFlags.FIRE) !== 0 &&
+        self.ammo >= 1 &&
+        self.fireCooldown <= 0
+      ) {
         this.audio.playShot();
       }
 
@@ -140,10 +167,48 @@ export class OfflineMatchSession {
       this.sim.submitInput(bot.slot, bot.update(dt));
     }
 
+    this.capturePrevState();
     this.sim.step(dt);
   }
 
-  private render(frameDt: number): void {
+  private capturePrevState(): void {
+    this.prevPoisonRadius = this.sim.currentPoisonRadius;
+    this.prevBrawlers.clear();
+    for (let i = 0; i < this.sim.brawlers.length; i++) {
+      const b = this.sim.brawlers[i];
+      if (!b || !b.alive) continue;
+      this.prevBrawlers.set(b.slot, { x: b.x, y: b.y, aimAngle: b.aimAngle });
+    }
+    this.prevProjectiles = this.sim.toSnapshotForViewer(this.focusSlot, this.inputSeq).projectiles;
+  }
+
+  private interpolateSnapshot(curr: SnapshotMessage, alpha: number): SnapshotMessage {
+    const t = Math.max(0, Math.min(1, alpha));
+    if (t >= 1 || this.sim.isEnded) {
+      return curr;
+    }
+
+    const brawlers = curr.brawlers.map((b): SnapshotBrawler => {
+      const prev = this.prevBrawlers.get(b.slot);
+      if (!prev) return b;
+      if (Math.hypot(b.x - prev.x, b.y - prev.y) > 120) return b;
+      return {
+        ...b,
+        x: lerp(prev.x, b.x, t),
+        y: lerp(prev.y, b.y, t),
+        aimAngle: lerpAngle(prev.aimAngle, b.aimAngle, t),
+      };
+    });
+
+    return {
+      ...curr,
+      poisonRadius: lerp(this.prevPoisonRadius, curr.poisonRadius, t),
+      brawlers,
+      projectiles: interpolateProjectiles(this.prevProjectiles, curr.projectiles, t),
+    };
+  }
+
+  private render(alpha: number, frameDt: number): void {
     const self = this.sim.findBrawler(this.localSlot);
     const isSpectating = !self || !self.alive;
     if (isSpectating) {
@@ -156,7 +221,8 @@ export class OfflineMatchSession {
     }
 
     const viewerSlot = isSpectating ? this.focusSlot : this.localSlot;
-    const snap = this.sim.toSnapshotForViewer(viewerSlot, this.inputSeq);
+    const rawSnap = this.sim.toSnapshotForViewer(viewerSlot, this.inputSeq);
+    const snap = this.interpolateSnapshot(rawSnap, alpha);
     this.renderer.renderSnapshot(
       snap,
       this.sim.tiles,
@@ -168,7 +234,7 @@ export class OfflineMatchSession {
       },
       frameDt,
     );
-    this.hud.update(snap, this.localSlot, isSpectating, null);
+    this.hud.update(snap, this.localSlot, isSpectating, null, this.sim.tiles);
   }
 
   private handleEvent(event: MatchEventMessage): void {

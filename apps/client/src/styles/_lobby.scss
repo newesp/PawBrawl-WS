@@ -10,7 +10,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 20px 16px 32px;
+  padding: max(20px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(32px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   background:
     radial-gradient(circle at 20% 15%, rgba(20, 184, 166, 0.22), transparent 42%),
     radial-gradient(circle at 85% 20%, rgba(251, 191, 36, 0.18), transparent 40%),
@@ -39,6 +40,30 @@
 
   span {
     color: #fff;
+  }
+}
+
+.lobby-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lobby-fs-btn {
+  padding: 7px 12px;
+  border-radius: $radius-pill;
+  font-family: $font-display;
+  font-size: 13px;
+  font-weight: 700;
+  color: $color-text-primary;
+  cursor: pointer;
+
+  @include glass-panel;
+
+  &.is-active {
+    border-color: $color-accent-gold;
+    color: $color-accent-gold;
   }
 }
 
@@ -128,7 +153,8 @@
   height: 96px;
   background-image: url('/assets/brawlers-atlas.png');
   background-repeat: no-repeat;
-  background-size: 576px 96px;
+  background-size: 600% 100%;
+  background-position: calc(var(--portrait-idx, 0) * 20%) 0;
   filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.38));
 }
 
@@ -343,5 +369,29 @@
   &.is-bot {
     background: rgba(148, 163, 184, 0.2);
     color: #cbd5e1;
+  }
+}
+
+@media (height <= 500px) {
+  .lobby-overlay {
+    padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
+      max(16px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  }
+
+  .lobby-header {
+    margin-bottom: 10px;
+  }
+
+  .brand-title {
+    font-size: 24px;
+  }
+
+  .brawler-card {
+    padding: 8px 6px;
+  }
+
+  .brawler-portrait {
+    width: 72px;
+    height: 72px;
   }
 }

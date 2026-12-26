@@ -19,6 +19,12 @@ import {
   type SnapshotMessage,
 } from '@pawbrawl/protocol';
 import type { AssetManager } from '../engine/AssetManager.js';
+import {
+  type BrawlerMotionState,
+  createBrawlerMotionState,
+  dampFactor,
+  stepBrawlerVisualMotion,
+} from '../engine/interpolation.js';
 
 interface BrawlerView {
   root: Container;
@@ -29,9 +35,7 @@ interface BrawlerView {
   hpBg: Graphics;
   hpFill: Graphics;
   cubeBadge: Text;
-  bouncePhase: number;
-  lastX: number;
-  lastY: number;
+  motion: BrawlerMotionState;
 }
 
 interface PooledParticle {
@@ -116,6 +120,7 @@ export class ArenaRenderer {
 
   private camX = ARENA_CENTER_X;
   private camY = ARENA_CENTER_Y;
+  private camInitialized = false;
   private lastTilesVersion = -1;
   private lastWallHash = 0;
 
@@ -163,6 +168,7 @@ export class ArenaRenderer {
       background: 0x0b1929,
       antialias: true,
       autoDensity: true,
+      autoStart: false,
       resolution: Math.min(window.devicePixelRatio || 1, 2),
       preference: 'webgl',
     });
@@ -188,6 +194,7 @@ export class ArenaRenderer {
       this.poisonGfx,
     );
     app.stage.addChild(this.world);
+    app.render();
   }
 
   bakeStaticArena(tiles: Uint8Array): void {
@@ -321,17 +328,20 @@ export class ArenaRenderer {
     // Track focus brawler smoothly with camera.
     const focus = snapshot.brawlers.find((b) => b.slot === focusSlot) ?? snapshot.brawlers[0];
     if (focus) {
-      const followAlpha = Math.min(1, frameDt * 9);
-      this.camX += (focus.x - this.camX) * followAlpha;
-      this.camY += (focus.y - this.camY) * followAlpha;
+      if (!this.camInitialized) {
+        this.camX = focus.x;
+        this.camY = focus.y;
+        this.camInitialized = true;
+      } else {
+        const followAlpha = dampFactor(10, frameDt);
+        this.camX += (focus.x - this.camX) * followAlpha;
+        this.camY += (focus.y - this.camY) * followAlpha;
+      }
     }
 
     const screenW = this.app.screen.width;
     const screenH = this.app.screen.height;
-    this.world.position.set(
-      Math.round(screenW / 2 - this.camX),
-      Math.round(screenH / 2 - this.camY),
-    );
+    this.world.position.set(screenW / 2 - this.camX, screenH / 2 - this.camY);
 
     // Draw Power Crates.
     this.crateGfx.clear();
@@ -422,6 +432,7 @@ export class ArenaRenderer {
       .stroke({ color: 0xc084fc, width: 6, alpha: 0.9 });
 
     this.updateFx(frameDt);
+    this.app.render();
   }
 
   private ensureBrawlerView(b: SnapshotBrawler): BrawlerView {
@@ -467,9 +478,7 @@ export class ArenaRenderer {
       hpBg,
       hpFill,
       cubeBadge,
-      bouncePhase: b.slot * 0.9,
-      lastX: b.x,
-      lastY: b.y,
+      motion: createBrawlerMotionState(b.x, b.y, b.aimAngle, b.slot * 0.9),
     };
     this.brawlerViews.set(b.slot, view);
     return view;
@@ -487,6 +496,7 @@ export class ArenaRenderer {
       view.sprite.texture = texture;
     }
 
+    const wasHidden = !view.root.visible;
     view.root.visible = true;
     view.root.position.set(b.x, b.y);
 
@@ -502,23 +512,12 @@ export class ArenaRenderer {
       alpha: 0.9,
     });
 
-    // Procedural running bounce & facing flip from single run1 atlas pose.
-    const moved = Math.hypot(b.x - view.lastX, b.y - view.lastY);
-    view.lastX = b.x;
-    view.lastY = b.y;
-    const facingLeft = Math.cos(b.aimAngle) < -0.05;
-    const scaleX = facingLeft ? -1 : 1;
-
-    if (moved > 0.3) {
-      view.bouncePhase += frameDt * 18;
-      const bob = Math.abs(Math.sin(view.bouncePhase)) * 7;
-      const squash = 1 + Math.sin(view.bouncePhase * 2) * 0.06;
-      view.sprite.position.set(0, 4 - bob);
-      view.sprite.scale.set(scaleX * (68 / 160) * squash, 68 / 160 / squash);
-    } else {
-      view.sprite.position.set(0, 4);
-      view.sprite.scale.set(scaleX * (68 / 160), 68 / 160);
-    }
+    const pose = stepBrawlerVisualMotion(view.motion, b.x, b.y, b.aimAngle, frameDt, wasHidden);
+    const baseScale = 68 / 160;
+    view.sprite.position.set(0, 4 - pose.bobY);
+    view.sprite.scale.set(pose.facingSign * baseScale * pose.squashX, baseScale * pose.squashY);
+    view.sprite.rotation = pose.rotation;
+    view.shadow.scale.set(pose.shadowScale, pose.shadowScale);
 
     // Hit flash & slow tint.
     const hitFlash = (b.flags & BrawlerStateFlags.HIT_FLASH) !== 0;
@@ -580,6 +579,7 @@ export class ArenaRenderer {
 
   resetMatchState(): void {
     this.lastTilesVersion = -1;
+    this.camInitialized = false;
     for (const view of this.brawlerViews.values()) {
       view.root.visible = false;
     }
@@ -593,6 +593,7 @@ export class ArenaRenderer {
     this.projectileGfx.clear();
     this.aimLayer.clear();
     this.poisonGfx.clear();
+    this.app?.render();
   }
 
   destroy(): void {

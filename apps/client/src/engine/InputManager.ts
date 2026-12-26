@@ -9,6 +9,8 @@ export interface SampledInput {
   aiming: boolean;
 }
 
+const AIM_DEADZONE = 0.18;
+
 /**
  * Unifies desktop keyboard/mouse controls and mobile dual Virtual Joysticks.
  */
@@ -23,10 +25,15 @@ export class InputManager {
   private mouseScreenX = window.innerWidth / 2;
   private mouseScreenY = window.innerHeight / 2;
   private mouseDown = false;
-  private pendingFireFlags = 0;
   private pendingSuperFlag = false;
-  private pendingAimAngle = 0;
+  private pendingSuperAutoAim = false;
+  private aimStickPendingShot = false;
+  private aimStickPendingAutoAim = false;
+  private aimStickPendingAngle = 0;
+  private aimStickSampledWhileActive = false;
+  private lastMobileAimAngle = 0;
   private joysticksVisible: boolean;
+  private matchActive = false;
   private readonly stageEl: HTMLElement;
 
   constructor(stageEl: HTMLElement) {
@@ -41,12 +48,17 @@ export class InputManager {
     this.moveStick = new VirtualJoystick({ className: 'is-move' });
     this.aimStick = new VirtualJoystick({
       className: 'is-aim',
-      onRelease: (state, wasTap) => {
-        if (wasTap) {
-          this.pendingFireFlags |= InputFlags.FIRE | InputFlags.AUTO_AIM;
-        } else if (state.magnitude > 0.25) {
-          this.pendingAimAngle = state.angle;
-          this.pendingFireFlags |= InputFlags.FIRE;
+      onPress: (state) => {
+        this.aimStickSampledWhileActive = false;
+        this.aimStickPendingShot = true;
+        this.aimStickPendingAutoAim = state.magnitude <= AIM_DEADZONE;
+        this.aimStickPendingAngle = state.angle;
+      },
+      onRelease: (state) => {
+        if (!this.aimStickSampledWhileActive) {
+          this.aimStickPendingShot = true;
+          this.aimStickPendingAutoAim = state.magnitude <= AIM_DEADZONE;
+          this.aimStickPendingAngle = state.angle;
         }
       },
     });
@@ -77,15 +89,28 @@ export class InputManager {
     this.applyJoystickVisibility();
   }
 
+  setMatchActive(active: boolean): void {
+    this.matchActive = active;
+    if (!active) {
+      this.moveStick.reset();
+      this.aimStick.reset();
+      this.aimStickPendingShot = false;
+      this.pendingSuperFlag = false;
+      this.pendingSuperAutoAim = false;
+    }
+    this.applyJoystickVisibility();
+  }
+
   setSuperReady(ready: boolean): void {
     this.superBtn.classList.toggle('is-ready', ready);
   }
 
   private applyJoystickVisibility(): void {
-    this.joystickLayer.classList.toggle('hidden', !this.joysticksVisible);
+    const show = this.joysticksVisible && this.matchActive;
+    this.joystickLayer.classList.toggle('hidden', !show);
   }
 
-  sample(selfScreenX: number, selfScreenY: number): SampledInput {
+  sample(selfScreenX: number, selfScreenY: number, autoAimAngle?: number): SampledInput {
     let moveX = 0;
     let moveY = 0;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveY -= 1;
@@ -104,24 +129,54 @@ export class InputManager {
       moveY /= mag;
     }
 
-    let aimAngle = Math.atan2(this.mouseScreenY - selfScreenY, this.mouseScreenX - selfScreenX);
-    let aiming = !this.joysticksVisible;
-    if (this.aimStick.state.active && this.aimStick.state.magnitude > 0.15) {
-      aimAngle = this.aimStick.state.angle;
-      aiming = true;
-    } else if (this.pendingFireFlags !== 0 && (this.pendingFireFlags & InputFlags.AUTO_AIM) === 0) {
-      aimAngle = this.pendingAimAngle;
-    }
+    let flags = 0;
+    let aimAngle = this.lastMobileAimAngle;
+    let aiming = false;
 
-    let flags = this.pendingFireFlags;
-    this.pendingFireFlags = 0;
+    if (this.joysticksVisible) {
+      if (this.aimStick.state.active) {
+        this.aimStickSampledWhileActive = true;
+        this.aimStickPendingShot = false;
+        flags |= InputFlags.FIRE;
+        aiming = true;
+        if (this.aimStick.state.magnitude > AIM_DEADZONE) {
+          aimAngle = this.aimStick.state.angle;
+          this.lastMobileAimAngle = aimAngle;
+        } else {
+          flags |= InputFlags.AUTO_AIM;
+          aimAngle = autoAimAngle ?? this.lastMobileAimAngle;
+        }
+      } else if (this.aimStickPendingShot) {
+        this.aimStickPendingShot = false;
+        flags |= InputFlags.FIRE;
+        if (this.aimStickPendingAutoAim) {
+          flags |= InputFlags.AUTO_AIM;
+          aimAngle = autoAimAngle ?? this.lastMobileAimAngle;
+        } else {
+          aimAngle = this.aimStickPendingAngle;
+          this.lastMobileAimAngle = aimAngle;
+        }
+      } else {
+        if (this.moveStick.state.active && this.moveStick.state.magnitude > 0.15) {
+          this.lastMobileAimAngle = this.moveStick.state.angle;
+        }
+        aimAngle = this.lastMobileAimAngle;
+      }
+    } else {
+      aimAngle = Math.atan2(this.mouseScreenY - selfScreenY, this.mouseScreenX - selfScreenX);
+      aiming = true;
+    }
 
     if (this.mouseDown || this.keys.has('Space')) {
       flags |= InputFlags.FIRE;
     }
     if (this.pendingSuperFlag) {
       flags |= InputFlags.SUPER;
+      if (this.pendingSuperAutoAim) {
+        flags |= InputFlags.AUTO_AIM;
+      }
       this.pendingSuperFlag = false;
+      this.pendingSuperAutoAim = false;
     }
 
     return { moveX, moveY, aimAngle, flags, aiming };
@@ -171,7 +226,8 @@ export class InputManager {
   private readonly handleSuperTap = (e: PointerEvent): void => {
     e.stopPropagation();
     this.pendingSuperFlag = true;
-    this.pendingFireFlags |= InputFlags.AUTO_AIM;
+    this.pendingSuperAutoAim =
+      !this.aimStick.state.active || this.aimStick.state.magnitude <= AIM_DEADZONE;
   };
 
   private readonly handleContextMenu = (e: MouseEvent): void => {

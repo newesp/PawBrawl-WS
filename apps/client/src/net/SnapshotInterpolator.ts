@@ -1,5 +1,12 @@
-import { RingBuffer, SIM_DT, getBrawlerConfig, stepBrawlerMovement } from '@pawbrawl/core';
-import type { SnapshotBrawler, SnapshotMessage } from '@pawbrawl/protocol';
+import {
+  RingBuffer,
+  SIM_DT,
+  SLOW_SPEED_MULTIPLIER,
+  getBrawlerConfig,
+  stepBrawlerMovement,
+} from '@pawbrawl/core';
+import { BrawlerStateFlags, type SnapshotBrawler, type SnapshotMessage } from '@pawbrawl/protocol';
+import { interpolateProjectiles, lerp, lerpAngle } from '../engine/interpolation.js';
 
 interface TimedSnapshot {
   readonly receivedAtMs: number;
@@ -13,17 +20,6 @@ interface PendingInput {
   readonly dt: number;
 }
 
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-
-function lerpAngle(a: number, b: number, t: number): number {
-  let diff = b - a;
-  while (diff > Math.PI) diff -= Math.PI * 2;
-  while (diff < -Math.PI) diff += Math.PI * 2;
-  return a + diff * t;
-}
-
 /**
  * Provides smooth 100ms RingBuffer entity interpolation for remote entities
  * and Client-Side Prediction + Server Reconciliation for the local Brawler.
@@ -33,8 +29,11 @@ export class SnapshotInterpolator {
   private readonly pendingInputs = new RingBuffer<PendingInput>(64);
   private readonly interpolationDelayMs = 100;
 
+  private prevPredictedX = 0;
+  private prevPredictedY = 0;
   private predictedX = 0;
   private predictedY = 0;
+  private localSpeedMult = 1;
   private initializedPrediction = false;
 
   pushSnapshot(
@@ -48,6 +47,9 @@ export class SnapshotInterpolator {
     const local = snapshot.brawlers.find((b) => b.slot === localSlot);
     if (!local) return;
 
+    this.localSpeedMult =
+      (local.flags & BrawlerStateFlags.SLOWED) !== 0 ? SLOW_SPEED_MULTIPLIER : 1;
+
     // Drop acknowledged inputs and replay unacknowledged inputs from authoritative state.
     const remaining: PendingInput[] = [];
     for (let i = 0; i < this.pendingInputs.length; i++) {
@@ -59,6 +61,7 @@ export class SnapshotInterpolator {
     this.pendingInputs.clear();
 
     const cfg = getBrawlerConfig(local.brawlerId);
+    const moveSpeed = cfg.moveSpeed * this.localSpeedMult;
     let rx = local.x;
     let ry = local.y;
     for (let i = 0; i < remaining.length; i++) {
@@ -69,7 +72,7 @@ export class SnapshotInterpolator {
         { x: rx, y: ry },
         inp.moveX,
         inp.moveY,
-        cfg.moveSpeed,
+        moveSpeed,
         inp.dt,
         tiles,
       );
@@ -78,6 +81,8 @@ export class SnapshotInterpolator {
     }
 
     if (!this.initializedPrediction) {
+      this.prevPredictedX = rx;
+      this.prevPredictedY = ry;
       this.predictedX = rx;
       this.predictedY = ry;
       this.initializedPrediction = true;
@@ -87,11 +92,17 @@ export class SnapshotInterpolator {
     // Smoothly blend small reconciliation errors; snap large teleports/dashes.
     const errorDist = Math.hypot(rx - this.predictedX, ry - this.predictedY);
     if (errorDist > 90) {
+      this.prevPredictedX = rx;
+      this.prevPredictedY = ry;
       this.predictedX = rx;
       this.predictedY = ry;
     } else {
-      this.predictedX = lerp(this.predictedX, rx, 0.35);
-      this.predictedY = lerp(this.predictedY, ry, 0.35);
+      const nextPredX = lerp(this.predictedX, rx, 0.35);
+      const nextPredY = lerp(this.predictedY, ry, 0.35);
+      this.prevPredictedX += nextPredX - this.predictedX;
+      this.prevPredictedY += nextPredY - this.predictedY;
+      this.predictedX = nextPredX;
+      this.predictedY = nextPredY;
     }
   }
 
@@ -105,11 +116,13 @@ export class SnapshotInterpolator {
   ): void {
     if (!this.initializedPrediction) return;
     const cfg = getBrawlerConfig(brawlerId);
+    this.prevPredictedX = this.predictedX;
+    this.prevPredictedY = this.predictedY;
     const res = stepBrawlerMovement(
       { x: this.predictedX, y: this.predictedY },
       moveX,
       moveY,
-      cfg.moveSpeed,
+      cfg.moveSpeed * this.localSpeedMult,
       dt,
       tiles,
     );
@@ -118,27 +131,34 @@ export class SnapshotInterpolator {
     this.pendingInputs.push({ inputSeq, moveX, moveY, dt });
   }
 
-  sample(nowMs: number, localSlot: number): SnapshotMessage | null {
+  sample(nowMs: number, localSlot: number, localAlpha = 1): SnapshotMessage | null {
     const latestEntry = this.buffer.latest();
     if (!latestEntry) return null;
 
     const renderTime = nowMs - this.interpolationDelayMs;
+    const oldestEntry = this.buffer.get(0);
     let prev: TimedSnapshot = latestEntry;
     let next: TimedSnapshot = latestEntry;
 
-    for (let i = 0; i < this.buffer.length - 1; i++) {
-      const a = this.buffer.get(i);
-      const b = this.buffer.get(i + 1);
-      if (!a || !b) continue;
-      if (a.receivedAtMs <= renderTime && b.receivedAtMs >= renderTime) {
-        prev = a;
-        next = b;
-        break;
+    if (oldestEntry && renderTime <= oldestEntry.receivedAtMs) {
+      prev = oldestEntry;
+      next = oldestEntry;
+    } else {
+      for (let i = 0; i < this.buffer.length - 1; i++) {
+        const a = this.buffer.get(i);
+        const b = this.buffer.get(i + 1);
+        if (!a || !b) continue;
+        if (a.receivedAtMs <= renderTime && b.receivedAtMs >= renderTime) {
+          prev = a;
+          next = b;
+          break;
+        }
       }
     }
 
     const span = Math.max(1, next.receivedAtMs - prev.receivedAtMs);
     const t = prev === next ? 1 : Math.max(0, Math.min(1, (renderTime - prev.receivedAtMs) / span));
+    const clampedLocalAlpha = Math.max(0, Math.min(1, localAlpha));
 
     const prevMap = new Map<number, SnapshotBrawler>();
     for (const b of prev.snapshot.brawlers) {
@@ -149,8 +169,8 @@ export class SnapshotInterpolator {
       if (nb.slot === localSlot && this.initializedPrediction) {
         return {
           ...nb,
-          x: this.predictedX,
-          y: this.predictedY,
+          x: lerp(this.prevPredictedX, this.predictedX, clampedLocalAlpha),
+          y: lerp(this.prevPredictedY, this.predictedY, clampedLocalAlpha),
         };
       }
       const pb = prevMap.get(nb.slot);
@@ -163,16 +183,28 @@ export class SnapshotInterpolator {
       };
     });
 
+    const projectiles = interpolateProjectiles(
+      prev.snapshot.projectiles,
+      next.snapshot.projectiles,
+      t,
+    );
+
     return {
       ...next.snapshot,
       poisonRadius: lerp(prev.snapshot.poisonRadius, next.snapshot.poisonRadius, t),
       brawlers,
+      projectiles,
     };
   }
 
   reset(): void {
     this.buffer.clear();
     this.pendingInputs.clear();
+    this.prevPredictedX = 0;
+    this.prevPredictedY = 0;
+    this.predictedX = 0;
+    this.predictedY = 0;
+    this.localSpeedMult = 1;
     this.initializedPrediction = false;
   }
 }

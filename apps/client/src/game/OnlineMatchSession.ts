@@ -8,6 +8,7 @@ import {
   type SnapshotMessage,
 } from '@pawbrawl/protocol';
 import { FixedTimestepLoop } from '../engine/FixedTimestepLoop.js';
+import { findAutoAimTargetAngle } from '../engine/interpolation.js';
 import type { InputManager } from '../engine/InputManager.js';
 import type { SynthAudioManager } from '../engine/SynthAudioManager.js';
 import type { GameSocketClient } from '../net/GameSocketClient.js';
@@ -35,6 +36,7 @@ export class OnlineMatchSession {
   private inputSeq = 1;
   private lastAimAngle = 0;
   private lastAiming = false;
+  private lastShotAudioMs = 0;
   private lastSampled: SnapshotMessage | null = null;
   private lastEventUnsub: (() => void) | null = null;
 
@@ -75,18 +77,20 @@ export class OnlineMatchSession {
       () => {
         this.fixedUpdate();
       },
-      (_alpha, frameDt) => {
-        this.render(frameDt);
+      (alpha, frameDt) => {
+        this.render(alpha, frameDt);
       },
     );
   }
 
   start(): void {
+    this.input.setMatchActive(true);
     this.loop.start();
   }
 
   stop(): void {
     this.loop.stop();
+    this.input.setMatchActive(false);
     this.lastEventUnsub?.();
     this.lastEventUnsub = null;
     this.interpolator.reset();
@@ -113,7 +117,10 @@ export class OnlineMatchSession {
       ? this.renderer.getScreenCoords(self.x, self.y)
       : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
 
-    const sampled = this.input.sample(screen.x, screen.y);
+    const autoAimAngle = this.lastSampled
+      ? findAutoAimTargetAngle(this.lastSampled, this.localSlot)
+      : undefined;
+    const sampled = this.input.sample(screen.x, screen.y, autoAimAngle);
     this.lastAimAngle = sampled.aimAngle;
     this.lastAiming = sampled.aiming;
     if (self) {
@@ -130,10 +137,17 @@ export class OnlineMatchSession {
         this.tiles,
         SIM_DT,
       );
+      const nowMs = performance.now();
       if ((sampled.flags & InputFlags.SUPER) !== 0 && self.superCharge >= 100) {
         this.audio.playSuper();
-      } else if ((sampled.flags & InputFlags.FIRE) !== 0 && self.ammo >= 1) {
+        this.lastShotAudioMs = nowMs;
+      } else if (
+        (sampled.flags & InputFlags.FIRE) !== 0 &&
+        self.ammo >= 1 &&
+        nowMs - this.lastShotAudioMs >= 220
+      ) {
         this.audio.playShot();
+        this.lastShotAudioMs = nowMs;
       }
     }
 
@@ -147,8 +161,8 @@ export class OnlineMatchSession {
     });
   }
 
-  private render(frameDt: number): void {
-    const snap = this.interpolator.sample(performance.now(), this.localSlot);
+  private render(alpha: number, frameDt: number): void {
+    const snap = this.interpolator.sample(performance.now(), this.localSlot, alpha);
     if (!snap) return;
     this.lastSampled = snap;
 
@@ -173,7 +187,7 @@ export class OnlineMatchSession {
       },
       frameDt,
     );
-    this.hud.update(snap, this.localSlot, isSpectating, this.socket.metrics);
+    this.hud.update(snap, this.localSlot, isSpectating, this.socket.metrics, this.tiles);
   }
 
   private handleEvent(event: MatchEventMessage): void {

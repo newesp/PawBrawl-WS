@@ -8,6 +8,7 @@ export interface JoystickState {
 
 export interface VirtualJoystickOptions {
   readonly className: string;
+  readonly onPress?: (state: JoystickState) => void;
   readonly onRelease?: (state: JoystickState, wasTap: boolean) => void;
 }
 
@@ -16,7 +17,8 @@ export class VirtualJoystick {
   readonly state: JoystickState = { x: 0, y: 0, active: false, angle: 0, magnitude: 0 };
 
   private readonly knob: HTMLDivElement;
-  private readonly maxRadius = 46;
+  private maxRadius = 46;
+  private readonly onPress: ((state: JoystickState) => void) | undefined;
   private readonly onRelease: ((state: JoystickState, wasTap: boolean) => void) | undefined;
   private pointerId: number | null = null;
   private originX = 0;
@@ -25,6 +27,7 @@ export class VirtualJoystick {
   private downTimeMs = 0;
 
   constructor(options: VirtualJoystickOptions) {
+    this.onPress = options.onPress;
     this.onRelease = options.onRelease;
     this.element = document.createElement('div');
     this.element.className = `joystick-zone ${options.className}`;
@@ -38,6 +41,15 @@ export class VirtualJoystick {
     this.element.addEventListener('pointercancel', this.handleUp);
   }
 
+  reset(): void {
+    this.pointerId = null;
+    this.state.x = 0;
+    this.state.y = 0;
+    this.state.magnitude = 0;
+    this.state.active = false;
+    this.knob.style.transform = 'translate(0px, 0px)';
+  }
+
   private readonly handleDown = (e: PointerEvent): void => {
     if (this.pointerId !== null) return;
     this.pointerId = e.pointerId;
@@ -45,10 +57,12 @@ export class VirtualJoystick {
     const rect = this.element.getBoundingClientRect();
     this.originX = rect.left + rect.width / 2;
     this.originY = rect.top + rect.height / 2;
+    this.maxRadius = Math.max(24, rect.width * 0.34);
     this.maxDragSeen = 0;
     this.downTimeMs = performance.now();
     this.state.active = true;
     this.updateFromPointer(e.clientX, e.clientY);
+    this.onPress?.({ ...this.state });
   };
 
   private readonly handleMove = (e: PointerEvent): void => {

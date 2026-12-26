@@ -56,8 +56,12 @@ export class ResultUI {
       callbacks.onPlayAgain();
     });
 
+    const tableWrap = document.createElement('div');
+    tableWrap.className = 'result-table-wrap';
+    tableWrap.appendChild(table);
+
     actions.append(backBtn, againBtn);
-    card.append(this.titleEl, table, actions);
+    card.append(this.titleEl, tableWrap, actions);
     this.element.appendChild(card);
   }
 

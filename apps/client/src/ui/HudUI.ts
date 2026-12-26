@@ -1,10 +1,21 @@
-import { ARENA_CENTER_X, ARENA_CENTER_Y, ARENA_SIZE, MAX_AMMO } from '@pawbrawl/core';
+import {
+  ARENA_CENTER_X,
+  ARENA_CENTER_Y,
+  ARENA_SIZE,
+  GRID_COLS,
+  GRID_ROWS,
+  MAX_AMMO,
+  TILE_SIZE,
+  TileKind,
+  tileIndex,
+} from '@pawbrawl/core';
 import type { SnapshotMessage } from '@pawbrawl/protocol';
 import type { NetworkMetrics } from '../net/GameSocketClient.js';
 
 export interface HudCallbacks {
   onToggleMute(): boolean;
   onToggleJoystick(): boolean;
+  onToggleFullscreen(): void;
   onCycleSpectate(): void;
   onLeaveMatch(): void;
 }
@@ -17,6 +28,9 @@ export class HudUI {
   private readonly modeChip: HTMLDivElement;
   private readonly minimap: HTMLCanvasElement;
   private readonly minimapCtx: CanvasRenderingContext2D | null;
+  private readonly terrainCanvas: HTMLCanvasElement;
+  private readonly terrainCtx: CanvasRenderingContext2D | null;
+  private lastTerrainHash = -1;
   private readonly ammoFills: HTMLDivElement[] = [];
   private readonly superGauge: HTMLDivElement;
   private readonly spectateBar: HTMLDivElement;
@@ -25,14 +39,21 @@ export class HudUI {
   private readonly debugBtn: HTMLButtonElement;
   private readonly muteBtn: HTMLButtonElement;
   private readonly joyBtn: HTMLButtonElement;
+  private readonly fsBtn: HTMLButtonElement | null;
 
   private debugOpen = false;
   private toastTimer: number | null = null;
   private lastDebugRenderMs = 0;
 
-  constructor(callbacks: HudCallbacks, initialMuted: boolean, initialJoyVisible: boolean) {
+  constructor(
+    callbacks: HudCallbacks,
+    initialMuted: boolean,
+    initialJoyVisible: boolean,
+    fullscreenSupported: boolean,
+    initialFullscreen: boolean,
+  ) {
     this.element = document.createElement('div');
-    this.element.className = 'hud-layer hidden';
+    this.element.className = `hud-layer hidden ${initialJoyVisible ? 'has-joysticks' : ''}`;
 
     // Top-left chips
     const topLeft = document.createElement('div');
@@ -42,7 +63,7 @@ export class HudUI {
     this.timerChip = document.createElement('div');
     this.timerChip.className = 'hud-chip is-poison';
     this.modeChip = document.createElement('div');
-    this.modeChip.className = 'hud-chip';
+    this.modeChip.className = 'hud-chip is-mode';
     topLeft.append(this.aliveChip, this.timerChip, this.modeChip);
 
     // Top-right controls + minimap
@@ -69,7 +90,22 @@ export class HudUI {
     this.joyBtn.addEventListener('click', () => {
       const visible = callbacks.onToggleJoystick();
       this.joyBtn.classList.toggle('is-active', visible);
+      this.element.classList.toggle('has-joysticks', visible);
     });
+
+    if (fullscreenSupported) {
+      this.fsBtn = document.createElement('button');
+      this.fsBtn.type = 'button';
+      this.fsBtn.className = `hud-icon-btn ${initialFullscreen ? 'is-active' : ''}`;
+      this.fsBtn.textContent = '⛶';
+      this.fsBtn.title = '全螢幕切換';
+      this.fsBtn.setAttribute('aria-label', '全螢幕切換');
+      this.fsBtn.addEventListener('click', () => {
+        callbacks.onToggleFullscreen();
+      });
+    } else {
+      this.fsBtn = null;
+    }
 
     this.debugBtn = document.createElement('button');
     this.debugBtn.type = 'button';
@@ -90,13 +126,22 @@ export class HudUI {
       callbacks.onLeaveMatch();
     });
 
-    controls.append(this.muteBtn, this.joyBtn, this.debugBtn, leaveBtn);
+    controls.append(this.muteBtn, this.joyBtn);
+    if (this.fsBtn) {
+      controls.append(this.fsBtn);
+    }
+    controls.append(this.debugBtn, leaveBtn);
 
     this.minimap = document.createElement('canvas');
     this.minimap.className = 'minimap-canvas';
     this.minimap.width = 116;
     this.minimap.height = 116;
     this.minimapCtx = this.minimap.getContext('2d');
+
+    this.terrainCanvas = document.createElement('canvas');
+    this.terrainCanvas.width = 116;
+    this.terrainCanvas.height = 116;
+    this.terrainCtx = this.terrainCanvas.getContext('2d');
 
     topRight.append(controls, this.minimap);
 
@@ -155,6 +200,12 @@ export class HudUI {
     this.modeChip.textContent = label;
   }
 
+  setFullscreenState(active: boolean): void {
+    if (!this.fsBtn) return;
+    this.fsBtn.classList.toggle('is-active', active);
+    this.fsBtn.title = active ? '離開全螢幕' : '進入全螢幕';
+  }
+
   showToast(message: string, durationMs = 2000): void {
     this.toastEl.textContent = message;
     this.toastEl.classList.remove('hidden');
@@ -172,6 +223,7 @@ export class HudUI {
     localSlot: number,
     isSpectating: boolean,
     netMetrics: NetworkMetrics | null,
+    tiles?: Uint8Array,
   ): void {
     this.aliveChip.innerHTML = `存活 <span class="accent">${snapshot.aliveCount}</span>`;
     this.timerChip.textContent = `⏱ ${Math.ceil(snapshot.remainingSec)}s`;
@@ -190,6 +242,9 @@ export class HudUI {
       this.superGauge.textContent = ready ? 'SUPER' : `${Math.round(self.superCharge)}%`;
     }
 
+    if (tiles) {
+      this.syncTerrainLayer(tiles);
+    }
     this.drawMinimap(snapshot, localSlot);
 
     if (this.debugOpen) {
@@ -201,35 +256,135 @@ export class HudUI {
     }
   }
 
+  private syncTerrainLayer(tiles: Uint8Array): void {
+    let hash = 0;
+    for (let i = 0; i < tiles.length; i++) {
+      const v = tiles[i];
+      if (v !== undefined && v !== TileKind.EMPTY) {
+        hash = (hash * 31 + i + v) | 0;
+      }
+    }
+    if (hash === this.lastTerrainHash) return;
+    this.lastTerrainHash = hash;
+
+    const ctx = this.terrainCtx;
+    if (!ctx) return;
+    const size = this.terrainCanvas.width;
+    const scale = size / ARENA_SIZE;
+    const cell = TILE_SIZE * scale;
+
+    ctx.clearRect(0, 0, size, size);
+    ctx.fillStyle = 'rgba(15, 36, 26, 0.55)';
+    ctx.fillRect(0, 0, size, size);
+
+    for (let row = 0; row < GRID_ROWS; row++) {
+      for (let col = 0; col < GRID_COLS; col++) {
+        const kind = tiles[tileIndex(col, row)];
+        if (kind === TileKind.EMPTY || kind === undefined) continue;
+        if (kind === TileKind.BUSH) {
+          ctx.fillStyle = 'rgba(34, 139, 64, 0.65)';
+        } else if (kind === TileKind.SOLID_WALL) {
+          ctx.fillStyle = 'rgba(148, 163, 184, 0.72)';
+        } else if (kind === TileKind.DESTRUCTIBLE_WALL) {
+          ctx.fillStyle = 'rgba(224, 138, 79, 0.8)';
+        }
+        ctx.fillRect(col * cell, row * cell, Math.ceil(cell), Math.ceil(cell));
+      }
+    }
+  }
+
   private drawMinimap(snapshot: SnapshotMessage, localSlot: number): void {
     const ctx = this.minimapCtx;
     if (!ctx) return;
     const size = this.minimap.width;
     const scale = size / ARENA_SIZE;
-    ctx.clearRect(0, 0, size, size);
-    ctx.fillStyle = '#1e3a28';
-    ctx.fillRect(0, 0, size, size);
+    const centerX = ARENA_CENTER_X * scale;
+    const centerY = ARENA_CENTER_Y * scale;
 
-    // Safe poison ring.
-    ctx.strokeStyle = '#c084fc';
-    ctx.lineWidth = 2;
+    ctx.clearRect(0, 0, size, size);
+    if (this.lastTerrainHash !== -1) {
+      ctx.drawImage(this.terrainCanvas, 0, 0);
+    } else {
+      ctx.fillStyle = 'rgba(15, 36, 26, 0.55)';
+      ctx.fillRect(0, 0, size, size);
+    }
+
+    // Translucent purple poison mask outside the safe radius + safe ring outline.
+    const safeR = Math.max(0, snapshot.poisonRadius * scale);
+    ctx.save();
     ctx.beginPath();
-    ctx.arc(
-      ARENA_CENTER_X * scale,
-      ARENA_CENTER_Y * scale,
-      snapshot.poisonRadius * scale,
-      0,
-      Math.PI * 2,
-    );
+    ctx.rect(0, 0, size, size);
+    ctx.arc(centerX, centerY, safeR, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(126, 34, 206, 0.36)';
+    ctx.fill('evenodd');
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(192, 132, 252, 0.9)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, safeR, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Local dot.
-    const self = snapshot.brawlers.find((b) => b.slot === localSlot);
+    // Subtle safe-zone center marker.
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.38)';
+    ctx.fillRect(centerX - 1, centerY - 1, 2, 2);
+
+    // Power crates (amber squares).
+    ctx.fillStyle = '#f59e0b';
+    for (let i = 0; i < snapshot.crates.length; i++) {
+      const crate = snapshot.crates[i];
+      if (!crate) continue;
+      ctx.fillRect(crate.x * scale - 1.5, crate.y * scale - 1.5, 3, 3);
+    }
+
+    // Dropped power cubes (bright emerald dots).
+    ctx.fillStyle = '#4ade80';
+    for (let i = 0; i < snapshot.cubes.length; i++) {
+      const cube = snapshot.cubes[i];
+      if (!cube) continue;
+      ctx.beginPath();
+      ctx.arc(cube.x * scale, cube.y * scale, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Visible enemy brawlers (red dots; bush-culled enemies stay hidden).
+    let self: SnapshotMessage['brawlers'][number] | undefined;
+    for (let i = 0; i < snapshot.brawlers.length; i++) {
+      const b = snapshot.brawlers[i];
+      if (!b) continue;
+      if (b.slot === localSlot) {
+        self = b;
+        continue;
+      }
+      const bx = b.x * scale;
+      const by = b.y * scale;
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(bx, by, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // Local player dot with white ring and aim direction tick.
     if (self) {
+      const sx = self.x * scale;
+      const sy = self.y * scale;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + Math.cos(self.aimAngle) * 7, sy + Math.sin(self.aimAngle) * 7);
+      ctx.stroke();
+
       ctx.fillStyle = '#22c55e';
       ctx.beginPath();
-      ctx.arc(self.x * scale, self.y * scale, 4, 0, Math.PI * 2);
+      ctx.arc(sx, sy, 3.6, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
     }
   }
 

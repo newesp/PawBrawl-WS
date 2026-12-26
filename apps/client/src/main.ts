@@ -2,6 +2,14 @@ import './styles/main.scss';
 import { MessageType, RoomPhase, type MatchRankingEntry } from '@pawbrawl/protocol';
 import { getClientEndpoints } from './env.js';
 import { AssetManager } from './engine/AssetManager.js';
+import {
+  enterFullscreen,
+  isFullscreen,
+  isFullscreenSupported,
+  isTouchDevice,
+  onFullscreenChange,
+  toggleFullscreen,
+} from './engine/fullscreen.js';
 import { InputManager } from './engine/InputManager.js';
 import { SynthAudioManager } from './engine/SynthAudioManager.js';
 import { OfflineMatchSession } from './game/OfflineMatchSession.js';
@@ -65,6 +73,12 @@ async function bootstrap(): Promise<void> {
   });
 
   let lastNickname = 'Leo';
+  const fsSupported = isFullscreenSupported();
+  const preferLandscape = isTouchDevice();
+
+  const handleToggleFullscreen = (): void => {
+    void toggleFullscreen(preferLandscape);
+  };
 
   const hudUI = new HudUI(
     {
@@ -74,6 +88,7 @@ async function bootstrap(): Promise<void> {
         input.setJoysticksVisible(next);
         return next;
       },
+      onToggleFullscreen: handleToggleFullscreen,
       onCycleSpectate: () => {
         offlineSession?.cycleSpectate();
         onlineSession?.cycleSpectate();
@@ -88,6 +103,8 @@ async function bootstrap(): Promise<void> {
     },
     audio.isMuted,
     input.isJoysticksVisible,
+    fsSupported,
+    isFullscreen(),
   );
 
   const lobbyUI = new LobbyUI(
@@ -124,11 +141,61 @@ async function bootstrap(): Promise<void> {
         leaveOnlineAndReset();
         lobbyUI.showMainLobby();
       },
+      onToggleFullscreen: handleToggleFullscreen,
     },
     initialRoomCode,
+    fsSupported,
+    isFullscreen(),
   );
 
-  uiRoot.append(input.joystickLayer, hudUI.element, lobbyUI.element, resultUI.element);
+  const rotateOverlay = document.createElement('div');
+  rotateOverlay.className = 'rotate-overlay';
+  const rotateCard = document.createElement('div');
+  rotateCard.className = 'rotate-card';
+  const rotateIcon = document.createElement('div');
+  rotateIcon.className = 'rotate-icon';
+  rotateIcon.textContent = '📱↻';
+  const rotateTitle = document.createElement('h2');
+  rotateTitle.className = 'rotate-title';
+  rotateTitle.textContent = '建議切換橫屏遊玩';
+  const rotateDesc = document.createElement('p');
+  rotateDesc.className = 'rotate-desc';
+  rotateDesc.textContent = '橫屏可獲得完整視野與最佳雙搖桿操作手感';
+  const rotateActions = document.createElement('div');
+  rotateActions.className = 'rotate-actions';
+  if (fsSupported) {
+    const enterLandscapeBtn = document.createElement('button');
+    enterLandscapeBtn.type = 'button';
+    enterLandscapeBtn.className = 'btn-primary';
+    enterLandscapeBtn.textContent = '⛶ 進入全螢幕橫屏';
+    enterLandscapeBtn.addEventListener('click', () => {
+      void enterFullscreen(true);
+    });
+    rotateActions.appendChild(enterLandscapeBtn);
+  }
+  const dismissRotateBtn = document.createElement('button');
+  dismissRotateBtn.type = 'button';
+  dismissRotateBtn.className = 'btn-outline';
+  dismissRotateBtn.textContent = '仍以直屏遊玩';
+  dismissRotateBtn.addEventListener('click', () => {
+    rotateOverlay.classList.add('is-dismissed');
+  });
+  rotateActions.appendChild(dismissRotateBtn);
+  rotateCard.append(rotateIcon, rotateTitle, rotateDesc, rotateActions);
+  rotateOverlay.appendChild(rotateCard);
+
+  onFullscreenChange((active) => {
+    hudUI.setFullscreenState(active);
+    lobbyUI.setFullscreenState(active);
+  });
+
+  uiRoot.append(
+    input.joystickLayer,
+    hudUI.element,
+    lobbyUI.element,
+    resultUI.element,
+    rotateOverlay,
+  );
 
   function startOffline(
     brawlerId: ReturnType<LobbyUI['getSelectedBrawler']>,

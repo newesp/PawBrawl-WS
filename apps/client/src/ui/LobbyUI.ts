@@ -9,6 +9,7 @@ export interface LobbyCallbacks {
   onOfflinePractice(nickname: string): void;
   onStartPrivateMatch(): void;
   onLeaveWaitingRoom(): void;
+  onToggleFullscreen(): void;
 }
 
 const NICKNAME_KEY = 'pawbrawl.nickname';
@@ -19,6 +20,7 @@ export class LobbyUI {
   private readonly callbacks: LobbyCallbacks;
   private readonly serverPill: HTMLDivElement;
   private readonly serverText: HTMLSpanElement;
+  private readonly fsBtn: HTMLButtonElement | null;
   private readonly mainGrid: HTMLDivElement;
   private readonly waitingCard: HTMLDivElement;
   private readonly cards: HTMLButtonElement[] = [];
@@ -32,7 +34,12 @@ export class LobbyUI {
 
   private selectedBrawler: BrawlerId = 0;
 
-  constructor(callbacks: LobbyCallbacks, initialRoomCode = '') {
+  constructor(
+    callbacks: LobbyCallbacks,
+    initialRoomCode = '',
+    fullscreenSupported = false,
+    initialFullscreen = false,
+  ) {
     this.callbacks = callbacks;
     this.element = document.createElement('div');
     this.element.className = 'lobby-overlay';
@@ -44,6 +51,9 @@ export class LobbyUI {
     title.className = 'brand-title';
     title.innerHTML = 'PawBrawl<span>-WS</span>';
 
+    const headerActions = document.createElement('div');
+    headerActions.className = 'lobby-header-actions';
+
     this.serverPill = document.createElement('div');
     this.serverPill.className = 'server-pill';
     const dot = document.createElement('span');
@@ -51,7 +61,22 @@ export class LobbyUI {
     this.serverText = document.createElement('span');
     this.serverText.textContent = '伺服器連線檢測中...';
     this.serverPill.append(dot, this.serverText);
-    header.append(title, this.serverPill);
+    headerActions.append(this.serverPill);
+
+    if (fullscreenSupported) {
+      this.fsBtn = document.createElement('button');
+      this.fsBtn.type = 'button';
+      this.fsBtn.className = `lobby-fs-btn ${initialFullscreen ? 'is-active' : ''}`;
+      this.fsBtn.textContent = initialFullscreen ? '⛶ 退出全螢幕' : '⛶ 全螢幕';
+      this.fsBtn.addEventListener('click', () => {
+        this.callbacks.onToggleFullscreen();
+      });
+      headerActions.append(this.fsBtn);
+    } else {
+      this.fsBtn = null;
+    }
+
+    header.append(title, headerActions);
 
     // Main lobby grid
     this.mainGrid = document.createElement('div');
@@ -66,7 +91,7 @@ export class LobbyUI {
       card.className = 'brawler-card';
       card.style.setProperty('--brawler-color', cfg.primaryHex);
       card.innerHTML = `
-        <div class="brawler-portrait" style="background-position: -${cfg.id * 96}px 0;"></div>
+        <div class="brawler-portrait" style="--portrait-idx: ${cfg.id};"></div>
         <div class="brawler-name">${cfg.displayName}</div>
         <div class="brawler-role">${cfg.roleLabel}</div>
         <div class="stat-rows">
@@ -192,6 +217,12 @@ export class LobbyUI {
       <div>普攻：${cfg.attackSummary}</div>
       <div>必殺：${cfg.superSummary}</div>
     `;
+  }
+
+  setFullscreenState(active: boolean): void {
+    if (!this.fsBtn) return;
+    this.fsBtn.classList.toggle('is-active', active);
+    this.fsBtn.textContent = active ? '⛶ 退出全螢幕' : '⛶ 全螢幕';
   }
 
   setServerStatus(status: 'online' | 'offline' | 'checking', detail = ''): void {

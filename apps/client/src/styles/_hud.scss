@@ -10,8 +10,8 @@
 
 .hud-top-left {
   position: absolute;
-  top: 12px;
-  left: 12px;
+  top: max(12px, env(safe-area-inset-top));
+  left: max(12px, env(safe-area-inset-left));
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
@@ -41,8 +41,8 @@
 
 .hud-top-right {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -72,22 +72,25 @@
 }
 
 .minimap-canvas {
-  width: 116px;
-  height: 116px;
+  width: 108px;
+  height: 108px;
   border-radius: $radius-md;
-  border: 2px solid rgba(255, 255, 255, 0.25);
-  background: rgba(11, 25, 41, 0.75);
-  box-shadow: $shadow-elevated;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  background: rgba(11, 25, 41, 0.32);
+  backdrop-filter: blur(2px);
+  opacity: 0.76;
+  pointer-events: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
 
-  @media (width <= 600px) {
-    width: 88px;
-    height: 88px;
+  @media (width <= 600px), (height <= 500px) {
+    width: 76px;
+    height: 76px;
   }
 }
 
 .hud-bottom-center {
   position: absolute;
-  bottom: 14px;
+  bottom: max(14px, env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -150,7 +153,7 @@
 
 .spectate-bar {
   position: absolute;
-  bottom: 78px;
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 64px);
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -177,7 +180,7 @@
 
 .toast-banner {
   position: absolute;
-  top: 56px;
+  top: calc(max(12px, env(safe-area-inset-top)) + 44px);
   left: 50%;
   transform: translateX(-50%);
   padding: 6px 14px;
@@ -188,4 +191,147 @@
   font-size: 13px;
   font-weight: 700;
   white-space: nowrap;
+}
+
+.rotate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: none;
+  place-items: center;
+  padding: 20px;
+  background: rgba(7, 17, 30, 0.92);
+  pointer-events: auto;
+}
+
+.rotate-card {
+  width: 100%;
+  max-width: 340px;
+  padding: 24px 20px;
+  border-radius: $radius-lg;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+
+  @include glass-panel;
+}
+
+.rotate-icon {
+  font-size: 40px;
+  line-height: 1;
+}
+
+.rotate-title {
+  margin: 0;
+  font-family: $font-display;
+  font-size: 22px;
+  color: $color-accent-gold;
+}
+
+.rotate-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: $color-text-muted;
+}
+
+.rotate-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+@media (orientation: portrait) and (pointer: coarse) {
+  .rotate-overlay:not(.is-dismissed) {
+    display: grid;
+  }
+}
+
+@media (width <= 600px) {
+  .hud-top-left {
+    gap: 5px;
+    max-width: 48%;
+  }
+
+  .hud-chip {
+    padding: 4px 8px;
+    font-size: 12px;
+
+    &.is-mode {
+      display: none;
+    }
+  }
+
+  .hud-controls {
+    gap: 4px;
+  }
+
+  .hud-icon-btn {
+    padding: 5px 7px;
+    font-size: 11px;
+  }
+
+  .hud-bottom-center {
+    gap: 8px;
+    padding: 6px 10px;
+  }
+
+  .ammo-pip {
+    width: 22px;
+    height: 8px;
+  }
+
+  .super-gauge {
+    width: 36px;
+    height: 36px;
+    font-size: 10px;
+  }
+
+  .hud-layer.has-joysticks {
+    .hud-bottom-center {
+      bottom: calc(max(18px, env(safe-area-inset-bottom)) + 122px);
+    }
+
+    .spectate-bar {
+      bottom: calc(max(18px, env(safe-area-inset-bottom)) + 176px);
+    }
+  }
+}
+
+@media (height <= 500px) {
+  .hud-top-left,
+  .hud-top-right {
+    top: max(8px, env(safe-area-inset-top));
+  }
+
+  .hud-chip {
+    padding: 4px 9px;
+    font-size: 12px;
+  }
+
+  .hud-icon-btn {
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+
+  .hud-bottom-center {
+    bottom: max(10px, env(safe-area-inset-bottom));
+    padding: 6px 10px;
+    gap: 8px;
+  }
+
+  .ammo-pip {
+    width: 22px;
+    height: 8px;
+  }
+
+  .super-gauge {
+    width: 36px;
+    height: 36px;
+    font-size: 10px;
+  }
 }

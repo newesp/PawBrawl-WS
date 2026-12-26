@@ -9,9 +9,9 @@
 
 .joystick-zone {
   position: absolute;
-  bottom: 24px;
-  width: 140px;
-  height: 140px;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  width: 126px;
+  height: 126px;
   border-radius: 50%;
   background: rgba(15, 23, 42, 0.38);
   border: 2px solid rgba(255, 255, 255, 0.28);
@@ -22,18 +22,18 @@
   justify-content: center;
 
   &.is-move {
-    left: 24px;
+    left: max(22px, env(safe-area-inset-left));
   }
 
   &.is-aim {
-    right: 24px;
+    right: max(22px, env(safe-area-inset-right));
     border-color: rgba(239, 68, 68, 0.55);
   }
 }
 
 .joystick-knob {
-  width: 56px;
-  height: 56px;
+  width: 52px;
+  height: 52px;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, #f8fafc, #94a3b8);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
@@ -47,16 +47,16 @@
 
 .super-touch-btn {
   position: absolute;
-  right: 176px;
-  bottom: 34px;
-  width: 66px;
-  height: 66px;
+  right: calc(max(22px, env(safe-area-inset-right)) + 132px);
+  bottom: calc(max(18px, env(safe-area-inset-bottom)) + 84px);
+  width: 60px;
+  height: 60px;
   border-radius: 50%;
   border: 3px solid rgba(255, 255, 255, 0.5);
   background: rgba(100, 116, 139, 0.5);
   color: #fff;
   font-family: $font-display;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   pointer-events: auto;
   touch-action: none;
@@ -66,5 +66,53 @@
     color: #1e1b18;
     border-color: #fff;
     box-shadow: 0 0 20px rgba(251, 191, 36, 0.85);
+  }
+}
+
+@media (height <= 500px) {
+  .joystick-zone {
+    width: 112px;
+    height: 112px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+
+  .joystick-knob {
+    width: 46px;
+    height: 46px;
+  }
+
+  .super-touch-btn {
+    right: calc(max(22px, env(safe-area-inset-right)) + 122px);
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 68px);
+    width: 54px;
+    height: 54px;
+  }
+}
+
+@media (width <= 600px) {
+  .joystick-zone {
+    width: 108px;
+    height: 108px;
+    bottom: max(18px, env(safe-area-inset-bottom));
+
+    &.is-move {
+      left: max(16px, env(safe-area-inset-left));
+    }
+
+    &.is-aim {
+      right: max(16px, env(safe-area-inset-right));
+    }
+  }
+
+  .joystick-knob {
+    width: 44px;
+    height: 44px;
+  }
+
+  .super-touch-btn {
+    right: max(22px, env(safe-area-inset-right));
+    bottom: calc(max(18px, env(safe-area-inset-bottom)) + 122px);
+    width: 54px;
+    height: 54px;
   }
 }
