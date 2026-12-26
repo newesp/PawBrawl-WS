@@ -3,6 +3,7 @@ import {
   AmmoReloadMode,
   type AmmoReloadModeValue,
   DEFAULT_MOVE_SPEED_MODE,
+  MAX_AMMO,
   MoveSpeedMode,
   type MoveSpeedModeValue,
   RoomPhase,
@@ -57,7 +58,7 @@ function getAmmoModeLabel(mode: AmmoReloadModeValue): string {
 
 function getAmmoModeHint(mode: AmmoReloadModeValue): string {
   return mode === AmmoReloadMode.MAGAZINE
-    ? '整匣：打空、停火 1.5s 或按 R 一次補滿 3 發'
+    ? `整匣：打空、停火 1.5s 或按 R 一次補滿 ${MAX_AMMO} 發`
     : '逐格：消耗後自動逐格回復';
 }
 

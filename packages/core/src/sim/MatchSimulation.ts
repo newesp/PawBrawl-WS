@@ -4,6 +4,7 @@ import {
   BrawlerStateFlags,
   DEFAULT_MOVE_SPEED_MODE,
   InputFlags,
+  MAX_AMMO,
   MatchEventType,
   MessageType,
   type MoveSpeedModeValue,
@@ -53,7 +54,7 @@ export const SIM_TICK_RATE = 20;
 export const SIM_DT = 1 / SIM_TICK_RATE; // 0.05s
 export const MAX_PLAYERS = 6;
 export const MATCH_DURATION_SEC = 90;
-export const MAX_AMMO = 3;
+export { MAX_AMMO } from '@pawbrawl/protocol';
 export const POWER_CRATE_MAX_HP = 4200;
 export const POWER_CUBE_HP_BONUS = 400;
 export const POWER_CUBE_DMG_MULT = 0.1;

@@ -45,7 +45,7 @@ describe('@pawbrawl/core MatchSimulation', () => {
       // Primary fire consumes 1 Ammo.
       sim.submitInput(0, { moveX: 0, moveY: 0, aimAngle: 0, flags: InputFlags.FIRE, inputSeq: 1 });
       sim.step(SIM_DT);
-      expect(p0.ammo).toBeLessThan(3);
+      expect(p0.ammo).toBeLessThan(MAX_AMMO);
 
       // Super consumes 100% Super charge.
       sim.submitInput(0, { moveX: 0, moveY: 0, aimAngle: 0, flags: InputFlags.SUPER, inputSeq: 2 });
@@ -219,8 +219,8 @@ describe('@pawbrawl/core MatchSimulation', () => {
       sim.step(SIM_DT);
     }
 
-    // Only one shot should fire: 3 - 1 + (0.4 / 0.9) ≈ 2.44 ammo. A stuck flag would fire twice (< 2).
-    expect(human.ammo).toBeGreaterThan(2);
+    // Only one shot should fire: 6 - 1 + (0.4 / 0.9) ≈ 5.44 ammo. A stuck flag would fire twice (< 5).
+    expect(human.ammo).toBeGreaterThan(MAX_AMMO - 1);
   });
 
   it('throws Astro Frog bombs to variable distances respecting minRangeRatio and AUTO_AIM', () => {
@@ -309,8 +309,8 @@ describe('@pawbrawl/core MatchSimulation', () => {
     const bunny = sim.findBrawler(0)!;
     const reloadDuration = getMagazineReloadDuration(bunny.config);
 
-    // Fire 3 shots spaced past fireCooldown (0.22s -> 5 ticks = 0.25s).
-    for (let shot = 1; shot <= 3; shot++) {
+    // Fire MAX_AMMO (6) shots spaced past fireCooldown (0.22s -> 5 ticks = 0.25s).
+    for (let shot = 1; shot <= MAX_AMMO; shot++) {
       sim.submitInput(0, {
         moveX: 0,
         moveY: 0,
@@ -320,14 +320,14 @@ describe('@pawbrawl/core MatchSimulation', () => {
         inputSeq: shot,
       });
       sim.step(SIM_DT);
-      if (shot < 3) {
+      if (shot < MAX_AMMO) {
         for (let k = 0; k < 4; k++) sim.step(SIM_DT);
       }
     }
 
     expect(bunny.ammo).toBe(0);
     expect(bunny.reloadState.kind).toBe('reloading');
-    const snapStart = sim.toSnapshotForViewer(0, 3);
+    const snapStart = sim.toSnapshotForViewer(0, MAX_AMMO);
     expect(snapStart.brawlers.find((b) => b.slot === 0)?.reloadProgress).toBeGreaterThan(0);
 
     // Mid-reload: ammo stays 0 while reloadProgress rises.
@@ -336,7 +336,7 @@ describe('@pawbrawl/core MatchSimulation', () => {
     expect(bunny.ammo).toBe(0);
     expect(bunny.reloadState.kind).toBe('reloading');
 
-    // Finish reload: refills to 3 all at once and emits AMMO_RELOADED.
+    // Finish reload: refills to MAX_AMMO all at once and emits AMMO_RELOADED.
     const remainingTicks = Math.ceil(reloadDuration / SIM_DT) + 2;
     for (let i = 0; i < remainingTicks; i++) sim.step(SIM_DT);
     expect(bunny.ammo).toBe(MAX_AMMO);
@@ -357,7 +357,7 @@ describe('@pawbrawl/core MatchSimulation', () => {
     const bunny = sim.findBrawler(0)!;
     const reloadDuration = getMagazineReloadDuration(bunny.config);
 
-    // Fire 1 shot -> 2 ammo remaining, not yet reloading.
+    // Fire 1 shot -> MAX_AMMO - 1 ammo remaining, not yet reloading.
     sim.submitInput(0, {
       moveX: 0,
       moveY: 0,
@@ -367,7 +367,7 @@ describe('@pawbrawl/core MatchSimulation', () => {
       inputSeq: 1,
     });
     sim.step(SIM_DT);
-    expect(bunny.ammo).toBe(2);
+    expect(bunny.ammo).toBe(MAX_AMMO - 1);
     expect(bunny.reloadState.kind).toBe('ready');
 
     // Idle for MAGAZINE_IDLE_RELOAD_DELAY_SEC -> begins reloading.
@@ -375,7 +375,7 @@ describe('@pawbrawl/core MatchSimulation', () => {
     for (let i = 0; i < idleTicks; i++) sim.step(SIM_DT);
     expect(bunny.reloadState.kind).toBe('reloading');
 
-    // Complete reload -> refills to 3.
+    // Complete reload -> refills to MAX_AMMO.
     const reloadTicks = Math.ceil(reloadDuration / SIM_DT) + 1;
     for (let i = 0; i < reloadTicks; i++) sim.step(SIM_DT);
     expect(bunny.ammo).toBe(MAX_AMMO);
@@ -392,7 +392,7 @@ describe('@pawbrawl/core MatchSimulation', () => {
     );
     const bunny = sim.findBrawler(0)!;
 
-    // Fire 1 shot -> 2 ammo left.
+    // Fire 1 shot -> MAX_AMMO - 1 ammo left.
     sim.submitInput(0, {
       moveX: 0,
       moveY: 0,
@@ -402,7 +402,7 @@ describe('@pawbrawl/core MatchSimulation', () => {
       inputSeq: 1,
     });
     sim.step(SIM_DT);
-    expect(bunny.ammo).toBe(2);
+    expect(bunny.ammo).toBe(MAX_AMMO - 1);
 
     // Advance past fireCooldown, then press RELOAD -> starts reloading immediately.
     for (let i = 0; i < 5; i++) sim.step(SIM_DT);
@@ -431,7 +431,7 @@ describe('@pawbrawl/core MatchSimulation', () => {
     });
     sim.step(SIM_DT);
     expect(bunny.reloadState.kind).toBe('ready');
-    expect(bunny.ammo).toBe(1);
+    expect(bunny.ammo).toBe(MAX_AMMO - 2);
   });
 
   it('scales Brawler movement speed by moveSpeedMode (default MEDIUM 0.8x, SLOW 0.6x, FAST 1.0x)', () => {

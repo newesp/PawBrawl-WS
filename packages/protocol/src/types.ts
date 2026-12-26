@@ -24,7 +24,7 @@ export interface SnapshotBrawler {
   readonly aimAngle: number;
   readonly hp: number;
   readonly maxHp: number;
-  readonly ammo: number; // 0..3.0
+  readonly ammo: number; // 0..6.0
   readonly reloadProgress: number; // 0..1, 0 when not reloading
   readonly superCharge: number; // 0..100
   readonly powerCubes: number;

@@ -11,7 +11,7 @@ PawBrawl 是一款俯視角即時多人亂鬥小遊戲，玩家操作噴射動�
 _Avoid_: Hero, Character, Racer, Unit
 
 **Ammo**:
-**Brawler** 發動普通攻擊時消耗的彈藥格數（上限 3 格），消耗後會隨時間自動逐格回復。
+**Brawler** 發動普通攻擊時消耗的彈藥格數（上限 6 格），消耗後會隨時間自動逐格回復。
 _Avoid_: Charge, Energy, Mana, Bullet Count
 
 **Super**:

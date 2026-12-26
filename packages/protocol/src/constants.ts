@@ -6,6 +6,7 @@ export const MAX_PAYLOAD_BYTES = 4096;
 export const COORD_SCALE = 10;
 export const ANGLE_SCALE = 1000;
 export const AMMO_SCALE = 10;
+export const MAX_AMMO = 6;
 export const AIM_RANGE_SCALE = 255;
 export const RELOAD_PROGRESS_SCALE = 255;
 

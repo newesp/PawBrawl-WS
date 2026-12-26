@@ -5,6 +5,7 @@ import {
   COORD_SCALE,
   type ErrorCodeValue,
   HEADER_BYTE_LENGTH,
+  MAX_AMMO,
   MAX_PAYLOAD_BYTES,
   type MatchEventTypeValue,
   MessageType,
@@ -177,7 +178,9 @@ export function encodePacket(
         writer.writeInt16(quantizeAngle(b.aimAngle));
         writer.writeUint16(b.hp);
         writer.writeUint16(b.maxHp);
-        writer.writeUint8(Math.max(0, Math.min(30, Math.round(b.ammo * AMMO_SCALE))));
+        writer.writeUint8(
+          Math.max(0, Math.min(MAX_AMMO * AMMO_SCALE, Math.round(b.ammo * AMMO_SCALE))),
+        );
         const clampedReload = Number.isFinite(b.reloadProgress)
           ? Math.max(0, Math.min(1, b.reloadProgress))
           : 0;

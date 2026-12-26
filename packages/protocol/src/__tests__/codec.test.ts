@@ -189,7 +189,7 @@ describe('@pawbrawl/protocol binary codec', () => {
         aimAngle: -1.5 + i * 0.5,
         hp: 3600 + i * 200,
         maxHp: 5200,
-        ammo: 2.5,
+        ammo: 5.5,
         reloadProgress: (i * 40) / RELOAD_PROGRESS_SCALE,
         superCharge: 65,
         powerCubes: i,

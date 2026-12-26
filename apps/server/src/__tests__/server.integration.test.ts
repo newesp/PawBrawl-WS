@@ -4,6 +4,7 @@ import {
   AmmoReloadMode,
   ErrorCode,
   InputFlags,
+  MAX_AMMO,
   MessageType,
   MoveSpeedMode,
   PROTOCOL_VERSION,
@@ -377,7 +378,7 @@ describe('@pawbrawl/server integration', () => {
     expect(ackedSeqs).toContain(1);
     expect(ackedSeqs).toContain(2);
     expect(endSelf.x).toBeGreaterThan(startSelf.x + 5);
-    expect(endSelf.ammo).toBeLessThan(3);
+    expect(endSelf.ammo).toBeLessThan(MAX_AMMO);
   });
 
   it('supports private room ammoReloadMode and moveSpeedMode creation, host live toggle, and match simulation', async () => {
